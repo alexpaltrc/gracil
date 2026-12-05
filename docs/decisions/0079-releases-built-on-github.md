@@ -1,8 +1,7 @@
 # 0079 — Releases are built on GitHub
 
-**Status:** Accepted, built (2026-11-16). Decided by the product owner, who made it part of
-their personal standard for every project. Changes how a release is made
-(`docs/development/versioning.md`); what is released is unchanged
+**Status:** Accepted, built (2026-11-16). Decided by the product owner. Changes how a release
+is made (`docs/development/versioning.md`); what is released is unchanged
 ([ADR 0050](0050-portable-and-open-source.md)).
 
 **Context.** The zip of a release was built on the owner's computer and uploaded by hand. It

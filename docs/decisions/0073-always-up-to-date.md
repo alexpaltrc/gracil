@@ -1,7 +1,7 @@
 # 0073 — The Gracil in daily use is always up to date
 
-**Status:** Accepted, built (2026-10-27). Decided by the product owner, as part of their personal
-standard for every project. Builds on [ADR 0071](0071-daily-gracil-outside-the-project.md) and
+**Status:** Accepted, built (2026-10-27). Decided by the product owner. Builds on
+[ADR 0071](0071-daily-gracil-outside-the-project.md) and
 [ADR 0072](0072-developing-from-the-cloud.md). Changed by
 [ADR 0081](0081-the-owners-gracil-installed.md): the owner's Gracil is installed and changes only
 with a release. Changed by [ADR 0082](0082-gracil-dev-installed.md): what is always up to date

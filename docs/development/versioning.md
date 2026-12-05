@@ -45,5 +45,6 @@ Technical detail belongs in commit messages and in `docs/`.
 
 Small commits that each do one complete thing and pass `scripts/check.ps1`. Work on this computer
 happens on `main`; use a short-lived branch only when it helps (for example a risky experiment).
-Work from the cloud goes to a branch and a pull request, merged once GitHub's checks pass
+Work from the cloud goes to a branch and a pull request, merged once GitHub's checks pass and the
+owner approves; no branch is deleted without the owner's approval
 ([Developing from the cloud](cloud.md)).

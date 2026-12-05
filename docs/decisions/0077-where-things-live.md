@@ -27,6 +27,6 @@ zips of older versions left beside each new one.
 `numbers.rs`): each is that crate's side of one subject, the interface's and Windows', and they
 share no code. Earlier decision records name the old paths; they are records of their day and
 stay as written. Material that isn't code lives outside the repository
-([ADR 0074](0074-gracil-and-the-personal-standard.md)).
+([ADR 0074](0074-gracils-own-ways.md)).
 
 **Consequences.** Spec §7 shows the layout as it is now.

@@ -28,12 +28,12 @@ the owner.
    `GRACIL_LANGUAGE` does for the language.
 4. **Every interface change is looked at in a development build** before the Gracil in daily use
    is updated: with its own window, out of the owner's way, read from the window itself and
-   never from the screen, and without moving the owner's pointer.
+   never from the screen.
 
 **What stays.** The owner uses one Gracil, the newest, in `Documents\Gracil`, brought up to date
 after every change (ADR 0073). Releases are made from `main` as described in
 `docs/development/versioning.md`. There is still no separate Dev copy to install
-([ADR 0074](0074-gracil-and-the-personal-standard.md)): the development build lives in `target`
+([ADR 0074](0074-gracils-own-ways.md)): the development build lives in `target`
 and is only ever started from there.
 
 **Consequences.** The owner's Gracil is closed only by its own update. The first development

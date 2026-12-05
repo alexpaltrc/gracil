@@ -136,7 +136,7 @@ gracil/
 │   └── images/          pictures the README and guides show
 ├── scripts/             with ffmpeg.psd1, the pinned FFmpeg
 ├── Cargo.toml, Cargo.lock, rust-toolchain.toml, clippy.toml
-├── README.md, LICENSE, CHANGELOG.md, CONTRIBUTING.md, CLAUDE.md
+├── README.md, LICENSE, CHANGELOG.md, CONTRIBUTING.md, AGENTS.md, CLAUDE.md
 ├── .gitignore, .gitattributes
 ```
 

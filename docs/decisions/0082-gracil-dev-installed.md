@@ -5,8 +5,7 @@
 [ADR 0073](0073-always-up-to-date.md) and [ADR 0075](0075-a-development-build-of-its-own.md).
 
 **Context.** The owner's Gracil is installed from a release and changes only with one (ADR
-0081). Their personal standard asks for a second copy, Dev, where every change arrives and is
-tried: installed the same way as the stable copy, so trying Dev is trying what a release will
+0081). The owner wanted a second copy, Dev, where every change arrives and is tried: installed the same way as the stable copy, so trying Dev is trying what a release will
 be, with a name, an identity, an icon and data of its own, and never the owner's settings.
 
 **Decision.**

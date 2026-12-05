@@ -1,11 +1,10 @@
 # 0083 — Carry a result out of the window
 
-**Status:** Accepted, built (2026-11-23). Decided by the product owner, who picked it among two
-ideas for making Gracil feel more magical.
+**Status:** Accepted, built (2026-11-23). Decided by the product owner.
 
 **Context.** Once a file is done, the next thing is often to send it somewhere: a chat, an email,
-another folder. That meant opening File Explorer and finding the file. The owner's standard asks
-that the real thing moves, not a symbol, with a gesture everyone already knows.
+another folder. That meant opening File Explorer and finding the file. Moving the file itself,
+with a gesture everyone already knows, takes that step away.
 
 **Decision.**
 

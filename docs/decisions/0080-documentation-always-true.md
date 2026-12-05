@@ -1,7 +1,9 @@
 # 0080 — The documentation always says what is true today
 
 **Status:** Accepted, built (2026-11-17). Decided by the product owner, who found the
-documentation still calling things planned that had been built or decided long before.
+documentation still calling things planned that had been built or decided long before. The
+notes for AI assistants moved from `CLAUDE.md` to `AGENTS.md`, which `CLAUDE.md` now only
+imports, so item 1 searches `AGENTS.md` (2026-12-04).
 
 **Context.** A review of every document found the specification still listing image compression
 as "planned, not started" six weeks after it shipped, its image section headed "Open decisions,
