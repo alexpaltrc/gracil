@@ -598,7 +598,6 @@ impl Gracil {
                 Task::none()
             }
             Message::Always(always) => {
-                self.editing_default = false;
                 self.settings.always = always;
                 self.save_settings();
                 Task::none()

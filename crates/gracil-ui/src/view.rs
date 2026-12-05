@@ -227,16 +227,13 @@ fn key(of: impl Hash) -> u64 {
 /// go (ADR 0042). A quiet line, never a dialog (spec §2.3).
 fn offer(state: &Gracil) -> Element<'_, Message> {
     note(row![
-        text(state.text.unfinished(state.offered.len()))
-            .size(size::CAPTION)
-            .style(style::muted),
         keyed(
             Scope::Main,
             button(
                 text(format!(
-                    "{} ({})",
+                    "{} · {}",
                     state.text.carry_on,
-                    crate::text::number(state.offered.len())
+                    state.text.unfinished(state.offered.len())
                 ))
                 .size(size::CAPTION)
             )
@@ -246,7 +243,7 @@ fn offer(state: &Gracil) -> Element<'_, Message> {
         keyed(
             Scope::Main,
             hint(
-                button(text("×").size(size::CAPTION))
+                button(text(state.text.leave_files).size(size::CAPTION))
                     .style(style::quiet_button)
                     .on_press(Message::LetGoUnfinished),
                 state.text.forget_unfinished,
@@ -294,7 +291,7 @@ fn always(state: &Gracil) -> Element<'_, Message> {
         })
     });
     let label = if state.editing_default {
-        "▴".to_owned()
+        format!("{} ▴", state.text.close_default)
     } else {
         format!(
             "{} · {} ▾",
@@ -310,11 +307,11 @@ fn always(state: &Gracil) -> Element<'_, Message> {
             state.text.always_tip,
         ),
     );
-    let mut line = row![toggle].spacing(space::S).align_y(Center);
+    let mut lines = row![toggle].spacing(space::S).align_y(Center);
     if state.editing_default {
-        line = line.push(pill);
+        lines = lines.push(pill);
     }
-    container(line).center_x(Fill).center_y(ALWAYS).into()
+    container(lines).center_x(Fill).center_y(ALWAYS).into()
 }
 
 /// Which view the focus shows, as a number that changes when the view does, so the new one can
@@ -727,7 +724,10 @@ fn small_file<'a>(
     } else {
         LARGE_NAME_CHARS
     };
-    let (name, name_key, shown) = heading(state, job, ring.as_ref(), name_chars, size::BODY);
+    let (name, name_key, mut shown) = heading(state, job, ring.as_ref(), name_chars, size::BODY);
+    if mini && state.is_waiting(job.id) {
+        shown.label = state.text.pending.to_owned();
+    }
     let explain = if mini {
         Explain::Link(job.id)
     } else if state.selected == Some(job.id) {
@@ -950,10 +950,7 @@ fn exit_question(state: &Gracil) -> Element<'_, Message> {
     };
     column![
         text(question).size(size::TITLE),
-        text(explanation)
-            .size(size::BODY)
-            .style(style::muted)
-            .align_x(Center),
+        text(explanation).size(size::BODY).style(style::muted),
         // Carrying on is the safe answer, so it is the one in the accent, first, as in Windows'
         // own dialogs; leaving is still one click away.
         row![
@@ -1150,7 +1147,7 @@ fn detail(state: &Gracil, job: &Job) -> Status {
 }
 
 /// The drawer says what happened to a result in a few words, since the focus shows the details:
-/// how much smaller, and where it went (`−35%  ·  Replaced`).
+/// whether it still needs saving or what the user chose.
 fn drawer_status(state: &Gracil, job: &Job) -> Status {
     match state.outcomes.get(&job.id) {
         Some(Outcome::Ready {
@@ -1286,41 +1283,33 @@ fn summary(state: &Gracil, room: f32) -> String {
     if state.selected.is_none() && state.finished().is_some() {
         return String::new();
     }
-    // Each part with how much it is needed, the lower the more.
-    let mut parts = Vec::new();
-    // How many are left, once there are any: with none left, the rest says it (ADR 0066). With
-    // about how long they take, once that is known well enough (ADR 0069).
-    match (state.left(), state.time_left()) {
-        (0, _) => {}
-        (left, Some(time)) => parts.push((0, state.text.files_left_about(left, time))),
-        (left, None) => parts.push((0, state.text.files_left(left))),
+    let left = state.left();
+    if left == 0 {
+        return if state.gathering > 0 {
+            state.text.looking_for_more.to_owned()
+        } else {
+            String::new()
+        };
     }
+    let count = state.text.files_left(left);
+    let mut label = state.time_left().map_or_else(
+        || count.clone(),
+        |time| state.text.files_left_about(left, time),
+    );
     if state.gathering > 0 {
-        parts.push((2, state.text.looking_for_more.to_owned()));
+        let scanning = format!("{label} · {}", state.text.looking_for_more);
+        if measure(&scanning, size::CAPTION) <= room {
+            return scanning;
+        }
     }
-    if parts.is_empty() {
-        return String::new();
+    if measure(&label, size::CAPTION) > room {
+        label = count;
     }
-    let line = |parts: &[(u8, String)]| {
-        parts
-            .iter()
-            .map(|(_, part)| part.as_str())
-            .collect::<Vec<_>>()
-            .join("  ·  ")
-    };
-    while parts.len() > 1 && measure(&line(&parts), size::CAPTION) > room {
-        let least = parts
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, (need, _))| *need)
-            .map_or(0, |(index, _)| index);
-        parts.remove(least);
+    if measure(&label, size::CAPTION) <= room {
+        label
+    } else {
+        String::new()
     }
-    // Still too long: the count alone, without how long it takes.
-    if measure(&line(&parts), size::CAPTION) > room && state.left() > 0 {
-        return state.text.files_left(state.left());
-    }
-    line(&parts)
 }
 
 /// The list: a card of its own, `height` tall.
@@ -1368,7 +1357,7 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
         };
 
     let (total, done) = state.total();
-    let in_all = (done >= 2).then(|| caption(state.text.in_all(total)));
+    let in_all = (done >= 2 && state.selected.is_none()).then(|| caption(state.text.in_all(total)));
 
     let jobs = state.queue.jobs();
     let shown = state.drawer_scroll.rows(jobs.len(), height);

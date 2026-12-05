@@ -97,9 +97,8 @@ pictures) below.
   closes and its middle says how much smaller the file came out, for example **−35%**; when the
   whole list is done, its middle turns green with a check mark (below). What it stands for is
   always written above it, and how it goes, or what you can do next, below it.
-- The middle of the ring holds the controls. Its top part is **pause** (II); click it and it turns
-  into **play** (▶), which resumes. Its bottom part is **stop** (■); point at it, or reach it with
-  **Tab**, and the square turns into the words **Stop all**. Pause acts on every file being worked on, all together; while
+- Click the middle of the ring to pause. It turns into **play** (▶), which resumes the work.
+  **Stop all** has its own button in the main window. Pause acts on all files together; while
   paused, nothing new starts. Stop stops the whole list at once: files being compressed stop and
   their originals stay as they were, and every file not done yet leaves the list and is kept on a
   quiet line with **Continue**, so you can carry on whenever you like (see "Carrying on after

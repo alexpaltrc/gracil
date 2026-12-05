@@ -43,6 +43,8 @@ pub struct Text {
     pub to_save: &'static str,
     pub drag_ring: &'static str,
     pub pending_link: &'static str,
+    pub leave_files: &'static str,
+    pub close_default: &'static str,
     pub carry_on: &'static str,
     /// After Clear, for a few seconds: the list was cleared, and Undo puts it back.
     pub list_cleared: &'static str,
@@ -281,7 +283,7 @@ impl Text {
         }
     }
 
-    /// How the whole list went: `22 files compressed  ·  4 were already compressed`. What failed
+    /// How the whole list went: `22 files saved  ·  4 were already compressed`. What failed
     /// is said apart, by [`Self::failed`], since it leads to those files.
     pub fn summary(&self, finished: &Finished) -> String {
         [
@@ -330,7 +332,7 @@ impl Text {
     }
 
     /// The tray's tip and the window's title while results wait for a choice and nothing else
-    /// goes on: `Gracil · 2 files waiting for you`.
+    /// goes on: `Gracil · 2 files to save`.
     pub fn tray_waiting(&self, count: usize) -> String {
         (self.tray_waiting)(count, &number(count))
     }
@@ -396,7 +398,9 @@ static ENGLISH: Text = Text {
     to_save: "To save",
     drag_ring: "Drag the ring to share",
     pending_link: "View pending",
-    carry_on: "Continue",
+    leave_files: "Leave as they are",
+    close_default: "Close",
+    carry_on: "Resume",
     list_cleared: "List cleared",
     undo: "Undo",
     replace: "Replace original",
@@ -437,8 +441,8 @@ static ENGLISH: Text = Text {
         _ => format!("{written} to compress"),
     },
     unfinished: |count, written| match count {
-        1 => "1 file was left unfinished".to_owned(),
-        _ => format!("{written} files were left unfinished"),
+        1 => "1 unfinished file".to_owned(),
+        _ => format!("{written} unfinished files"),
     },
     ready: |_, written| format!("{written} to save"),
     saved_as: |name| format!("Saved as {name}"),
@@ -473,13 +477,13 @@ static ENGLISH: Text = Text {
     tray_done: "Gracil · done",
     tray_done_smaller: |amount| format!("Gracil · done, {amount} smaller"),
     tray_waiting: |count, written| match count {
-        1 => "Gracil · 1 file waiting for you".to_owned(),
-        _ => format!("Gracil · {written} files waiting for you"),
+        1 => "Gracil · 1 file to save".to_owned(),
+        _ => format!("Gracil · {written} files to save"),
     },
     most_often: |reason| format!("Most often: {reason}"),
     compressed: |count, written| match count {
-        1 => "1 file compressed".to_owned(),
-        _ => format!("{written} files compressed"),
+        1 => "1 file saved".to_owned(),
+        _ => format!("{written} files saved"),
     },
     already: |count, written| match count {
         1 => "1 was already compressed".to_owned(),
@@ -508,13 +512,11 @@ static ENGLISH: Text = Text {
         match unchosen {
             0 => {}
             1 => parts.push(
-                "The finished file still waiting for Replace or Save copy is discarded, and will \
-                 be compressed again next time."
+                "1 unsaved result will be discarded. Resume to compress it again."
                     .to_owned(),
             ),
             _ => parts.push(format!(
-                "The {unchosen_written} finished files still waiting for Replace or Save copy are \
-                 discarded, and will be compressed again next time."
+                "{unchosen_written} unsaved results will be discarded. Resume to compress them again."
             )),
         }
         match stopping {
@@ -572,7 +574,9 @@ static SPANISH: Text = Text {
     to_save: "Por guardar",
     drag_ring: "Arrastra el aro para compartir",
     pending_link: "Ver pendientes",
-    carry_on: "Continuar",
+    leave_files: "Dejar como están",
+    close_default: "Cerrar",
+    carry_on: "Retomar",
     list_cleared: "Lista vaciada",
     undo: "Deshacer",
     replace: "Reemplazar original",
@@ -609,8 +613,8 @@ static SPANISH: Text = Text {
         _ => format!("{written} por comprimir"),
     },
     unfinished: |count, written| match count {
-        1 => "Quedó 1 archivo sin terminar".to_owned(),
-        _ => format!("Quedaron {written} archivos sin terminar"),
+        1 => "1 archivo sin terminar".to_owned(),
+        _ => format!("{written} archivos sin terminar"),
     },
     ready: |count, written| match count {
         1 => "1 por guardar".to_owned(),
@@ -648,13 +652,13 @@ static SPANISH: Text = Text {
     tray_done: "Gracil · listo",
     tray_done_smaller: |amount| format!("Gracil · listo, {amount} menos"),
     tray_waiting: |count, written| match count {
-        1 => "Gracil · 1 archivo te espera".to_owned(),
-        _ => format!("Gracil · {written} archivos te esperan"),
+        1 => "Gracil · 1 archivo por guardar".to_owned(),
+        _ => format!("Gracil · {written} archivos por guardar"),
     },
     most_often: |reason| format!("Lo más frecuente: {reason}"),
     compressed: |count, written| match count {
-        1 => "1 archivo comprimido".to_owned(),
-        _ => format!("{written} archivos comprimidos"),
+        1 => "1 archivo guardado".to_owned(),
+        _ => format!("{written} archivos guardados"),
     },
     already: |count, written| match count {
         1 => "1 ya estaba comprimido".to_owned(),
@@ -695,13 +699,11 @@ static SPANISH: Text = Text {
         match unchosen {
             0 => {}
             1 => parts.push(
-                "El archivo terminado que espera Reemplazar o Guardar copia se descarta y se \
-                 volverá a comprimir la próxima vez."
+                "Se descartará 1 resultado sin guardar. Puedes volver a comprimirlo al retomar."
                     .to_owned(),
             ),
             _ => parts.push(format!(
-                "Los {unchosen_written} archivos terminados que esperan Reemplazar o Guardar copia \
-                 se descartan y se volverán a comprimir la próxima vez."
+                "Se descartarán {unchosen_written} resultados sin guardar. Puedes volver a comprimirlos al retomar."
             )),
         }
         match stopping {
@@ -805,23 +807,19 @@ mod tests {
         );
         assert_eq!(
             en.exit_explanation(0, 0, 1, false),
-            "The finished file still waiting for Replace or Save copy is discarded, and will be \
-             compressed again next time."
+            "1 unsaved result will be discarded. Resume to compress it again."
         );
         assert_eq!(
             en.exit_explanation(0, 0, 2, false),
-            "The 2 finished files still waiting for Replace or Save copy are discarded, and will \
-             be compressed again next time."
+            "2 unsaved results will be discarded. Resume to compress them again."
         );
         assert_eq!(
             es.exit_explanation(0, 0, 1, false),
-            "El archivo terminado que espera Reemplazar o Guardar copia se descarta y se volverá \
-             a comprimir la próxima vez."
+            "Se descartará 1 resultado sin guardar. Puedes volver a comprimirlo al retomar."
         );
         assert_eq!(
             es.exit_explanation(0, 0, 3, false),
-            "Los 3 archivos terminados que esperan Reemplazar o Guardar copia se descartan y se \
-             volverán a comprimir la próxima vez."
+            "Se descartarán 3 resultados sin guardar. Puedes volver a comprimirlos al retomar."
         );
         // Folders still being looked through are kept, with nothing else under way too.
         assert_eq!(
@@ -838,10 +836,10 @@ mod tests {
     #[test]
     fn quiet_states_have_words_for_the_tray_and_the_title() {
         let (en, es) = (Text::get(Language::English), Text::get(Language::Spanish));
-        assert_eq!(en.tray_waiting(1), "Gracil · 1 file waiting for you");
-        assert_eq!(en.tray_waiting(3), "Gracil · 3 files waiting for you");
-        assert_eq!(es.tray_waiting(1), "Gracil · 1 archivo te espera");
-        assert_eq!(es.tray_waiting(2), "Gracil · 2 archivos te esperan");
+        assert_eq!(en.tray_waiting(1), "Gracil · 1 file to save");
+        assert_eq!(en.tray_waiting(3), "Gracil · 3 files to save");
+        assert_eq!(es.tray_waiting(1), "Gracil · 1 archivo por guardar");
+        assert_eq!(es.tray_waiting(2), "Gracil · 2 archivos por guardar");
         let finished = Finished {
             saved: Sizes {
                 original: 300 * 1024 * 1024,
@@ -932,8 +930,8 @@ mod tests {
         assert_eq!(en.files_left(3), "3 to compress");
         assert_eq!(en.compressing_files(24), "Compressing 24 files");
         assert_eq!(es.compressing_files(1), "Comprimiendo 1 archivo");
-        assert_eq!(es.unfinished(1), "Quedó 1 archivo sin terminar");
-        assert_eq!(en.unfinished(2), "2 files were left unfinished");
+        assert_eq!(es.unfinished(1), "1 archivo sin terminar");
+        assert_eq!(en.unfinished(2), "2 unfinished files");
         assert_eq!(es.ready(1), "1 por guardar");
         assert_eq!(es.ready(2), "2 por guardar");
         assert_eq!(es.files_left(0), "No queda ningún archivo");
@@ -961,7 +959,7 @@ mod tests {
         assert_eq!(es.headline(&finished), "130 MB menos");
         assert_eq!(
             es.summary(&finished),
-            "22 archivos comprimidos  ·  4 ya estaban comprimidos"
+            "22 archivos guardados  ·  4 ya estaban comprimidos"
         );
         let nothing_smaller = Finished {
             already: 1,

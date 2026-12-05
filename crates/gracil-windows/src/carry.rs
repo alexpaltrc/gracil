@@ -22,8 +22,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 /// Where carried files were let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Carried {
-    /// Somewhere else, or nowhere: the carrying was called off.
+    /// The drop target accepted a copy.
     Away,
+    Cancelled,
     /// On the window they came from, which then hears of them as dropped files to ignore.
     Home,
 }
@@ -34,7 +35,7 @@ pub enum Carried {
 /// thread, as the press that started it is handled.
 pub fn carry_out(window: u64, paths: &[PathBuf]) -> io::Result<Carried> {
     if paths.is_empty() || !primary_button_held() {
-        return Ok(Carried::Away);
+        return Ok(Carried::Cancelled);
     }
     let hwnd = HWND(window as usize as *mut core::ffi::c_void);
     let items = Items::of(paths)?;
@@ -48,11 +49,13 @@ pub fn carry_out(window: u64, paths: &[PathBuf]) -> io::Result<Carried> {
     // SAFETY: the window is this thread's, which Windows needs to lead a drag; with no drop
     // source of ours, Windows uses its own and draws the files' picture itself.
     #[allow(unsafe_code)]
-    unsafe { SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY) }?;
+    let effect = unsafe { SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY) }?;
     Ok(if pointer_over(window) {
         Carried::Home
-    } else {
+    } else if effect == DROPEFFECT_COPY {
         Carried::Away
+    } else {
+        Carried::Cancelled
     })
 }
 

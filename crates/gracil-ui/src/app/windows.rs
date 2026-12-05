@@ -326,6 +326,7 @@ impl Gracil {
                     self.save_settings();
                 }
             }
+            Ok(gracil_windows::Carried::Cancelled) => {}
             Err(error) => warn!(%error, "could not carry results out of the window"),
         }
     }
