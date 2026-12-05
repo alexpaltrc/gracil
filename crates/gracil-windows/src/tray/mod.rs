@@ -454,6 +454,7 @@ fn show_menu(window: HWND, x: i32, y: i32) {
             START_WITH_WINDOWS,
             shared.start_with_windows.as_ptr(),
         );
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(
             menu,
             MF_STRING | menu_check,

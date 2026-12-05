@@ -81,8 +81,7 @@ you don't have to think about.
 ## Compress from File Explorer
 
 Select videos, photos or whole folders, then right-click and choose **Send to → Gracil**. Gracil
-puts itself there the first time it opens. The line at the foot of its window, **Always:
-Replace · Ask · Save copy**, decides what happens when a file is done, so a folder can be
+puts itself there the first time it opens. The line at the foot of its window, **After each file**, opens the choice of **Replace**, **Ask** or **Save copy** and decides what happens when a file is done, so a folder can be
 compressed without a single click more.
 
 ## Download

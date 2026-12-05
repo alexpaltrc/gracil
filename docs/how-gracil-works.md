@@ -59,7 +59,7 @@ When what the window shows changes, for example from the work to the finished vi
 question before leaving, the new view rises a little into place as it fades in, in a moment,
 instead of jumping. The ring doesn't start again: it turns from one thing into the next, closing
 when a file is done and filling with green when the list is. What you move, such as the choice
-on the **Always** line, moves with a little weight: it gathers speed and settles, rather than
+on the **After each file** line, moves with a little weight: it gathers speed and settles, rather than
 sliding at one pace. While files are dragged over the window, the area they can be dropped on
 lights up softly in your accent color. With **Animation effects** off, everything simply
 appears.
@@ -75,7 +75,7 @@ tile, in black on a light taskbar and in white on a dark one.
 
 Drop videos or images onto the window, or choose them with **or choose files**. A folder can be
 dropped too: Gracil takes the videos and images inside it. You can add more at any time, even
-while Gracil is working: drop them, or click the **+** at the bottom right of the window. The
+while Gracil is working: drop them, or click the **Add** at the bottom right of the window. The
 kinds of files Gracil takes are listed under "One format: MP4" (videos) and "Images" (photos and
 pictures) below.
 
@@ -108,25 +108,21 @@ pictures) below.
   graphics card. Resuming carries on from the same point; nothing is lost or started over. You
   can also stop while paused.
 - Everything works from the keyboard too. **Tab** moves a ring from one button to the next
-  (**Shift+Tab** goes back), including the pause and stop parts of the ring, and **Enter** or
+  (**Shift+Tab** goes back), including pause on the ring and the separate **Stop all** button, and **Enter** or
   **Space** presses the one with the ring. A button with the ring lights up as if you pointed at
-  it, and shows its reminder, such as **Add files** for the **+**. Buttons you can't use yet are
-  skipped. On the **Always** line, the arrow keys move the choice. With no ring, **Space** pauses
+  it, and shows its reminder, when one is available. Buttons you can't use yet are
+  skipped. On the **After each file** line, the arrow keys move the choice. With no ring, **Space** pauses
   and resumes, **Esc** steps back (from the question before leaving, from a file you picked in the
   list, then closes the list; in the small window next to the clock, it closes it), **Ctrl+O**
   chooses files and
   **Ctrl+Z** undoes **Clear**.
 - Screen readers can't read Gracil's window yet. Its name in the taskbar, which is also what the
   marble next to the clock says, always tells how the work goes (see "Closing Gracil" below).
-- The line under it says how the list goes on its left, and has **View files** and **+** (add
-  files) on its right. It says how many files are left, for example **12 files left**, and the
-  count goes down as each file finishes; once none are left, it says only what else there is,
-  such as **2 more to decide**. With a longer list, it also says about how long is left, for
-  example **12 files left, about 20 min** (see "How long is left" below), and with two or more
-  files done, how much room they freed. It is always one line: in a narrow window, what is least
-  needed is left out first.
-- **View files** shows every video and image you added and how each one went: how much smaller
-  it became, where it went (for example **−35% · Replaced**), or why it couldn't be compressed.
+- The line below the ring shows the number still to compress and the time remaining when known.
+  **View files (2 to save)** opens the list on the first result waiting for a decision.
+  **Add** opens the file picker.
+- The list shows which files are ready to save, which were replaced or saved as copies, and
+  which failed. Selecting a row shows its full path.
   With two or more done, a line at its top adds them all up, for example **In all: 3.4 GB →
   2.2 GB, 35% smaller**. Only what is still on the list counts: taking files off it, or
   **Clear**, takes them out of the total. Point at a file's name, in the list or beside the
@@ -191,7 +187,7 @@ When a file is done, Gracil shows how much smaller it became in the middle of it
 example **−35%**), its size before and after below it (for example **120 MB → 78 MB**), and two
 buttons:
 
-- **Replace** puts the smaller file in place of the original. It keeps the same name and the
+- **Replace original** puts the smaller file in place of the original. It keeps the same name and the
   date it was created, so it still looks like the same file in your folders. Its "date modified"
   becomes the moment you replaced it.
 - **Save copy** keeps your original and saves the smaller file next to it (see "Saving a copy"
@@ -199,11 +195,10 @@ buttons:
 
 You decide after seeing the result, so you never trade your original for a file that didn't
 shrink. With two or more files waiting for your choice, the top of the list in **View files**
-offers **Replace all** and **Save all as copies**.
+shows how many copies you can save and how many originals you can replace. Those buttons apply only to the files counted when you press them.
 
 If you always answer the same way, use the line at the foot of the window, always there, even before
-you add files: **Always**, followed by **Replace**, **Ask** and **Save copy** (point at **Always**
-for a reminder of what it does). Pick **Replace** or **Save copy** and Gracil does that with every
+you add files: **After each file**. Open it to choose **Replace**, **Ask** or **Save copy**. Pick **Replace** or **Save copy** and Gracil does that with every
 file that finishes from then on, without asking. On **Ask**, in the middle, the setting is off
 and Gracil asks each time; that is how it starts. Files already waiting for you keep waiting,
 and if Gracil can't do what you picked for a file (for example replacing would overwrite another
@@ -604,7 +599,7 @@ under **Show more options**, videos and images show **Compress with Gracil**, an
 **Gracil** with **Compress videos and images**, **Compress videos only** and **Compress images
 only**.
 
-What happens next follows the **Always** line at the foot of Gracil's window, the same for
+What happens next follows the **After each file** line at the foot of Gracil's window, the same for
 **Send to** and for Gracil's own commands:
 
 - On **Replace** or **Save copy**: the files are compressed without opening the big window, and
@@ -612,7 +607,7 @@ What happens next follows the **Always** line at the foot of Gracil's window, th
 - On **Ask**, in the middle: Gracil's window opens and asks you after each file, just as when
   you drop files on it.
 
-So the words in File Explorer never change; changing the **Always** line is all it takes.
+So the words in File Explorer never change; changing the **After each file** line is all it takes.
 
 For a folder, Gracil compresses every video and image inside it, subfolders included. *Compress
 videos only* leaves the images alone and *Compress images only* leaves the videos alone; **Send
@@ -620,7 +615,7 @@ to** always takes both.
 
 Gracil looks through a folder in the background, so its window keeps responding even when the folder
 is large or lives on a network or cloud drive (OneDrive, Filen, a NAS…). The same goes for whatever
-you drop on the window or choose with **+**, however many files there are. Files join the list
+you drop on the window or choose with **Add**, however many files there are. Files join the list
 folder by folder, and compressing starts with the first ones found while Gracil keeps looking; until
 it finds the first, the window says **Looking for videos and images…**, and after that the line
 with **View files** says **looking for more**. Looking only reads the names of the files. On a
@@ -640,7 +635,7 @@ A folder brings in only your own files: hidden files and folders, the Recycle Bi
 as system or read-only, are still looked through. A hidden file you add by itself is still taken.
 
 If Gracil is already running, the files join its list. If Gracil wasn't running, it starts for
-that. When the **Always** line is on **Replace** or **Save copy**, so the big window never opened,
+that. When the **After each file** line is on **Replace** or **Save copy**, so the big window never opened,
 it closes by itself once the work is done and every file is in place, as soon as you have closed
 the small window if it opened, and clicked the marble if something went wrong.
 
@@ -699,8 +694,8 @@ your taskbar is. It
 shows the file being compressed and how far along it is; click the middle of its circle to pause or
 carry on (stopping is only in the big window, where it is clear what stops). When a file is done, it
 shows how much smaller it became with **Replace** and **Save copy**, so you can choose right there
-without opening the big window (unless **Always** already chose for you). If more files finish while
-another is compressing, it says how many more are left to decide on and shows them one by one when
+without opening the big window (unless **After each file** already chose for you). If more files finish while
+another is compressing, its pending-results button opens the main list, and it shows the next result when
 the work is done. It also tells you how many more files are still to compress, for example **3 more
 to compress**, and, once one is placed, where it went. If a file couldn't be compressed, click the
 small "!" beside it and the big window opens on that file, with the reason written out. When the

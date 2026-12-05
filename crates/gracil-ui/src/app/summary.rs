@@ -168,6 +168,7 @@ struct Part {
     in_round: bool,
     /// A result waiting for a choice.
     choosing: bool,
+    replaceable: bool,
     /// A result not put in place yet.
     ready: bool,
     removable: bool,
@@ -186,6 +187,7 @@ impl Part {
             state: Some(job.state),
             in_round: round_from.is_some_and(|from| job.id >= from),
             choosing: outcome.is_some_and(Outcome::is_waiting),
+            replaceable: outcome.is_some_and(|outcome| outcome.can_choose(Choice::Replace)),
             ready: matches!(outcome, Some(Outcome::Ready { .. })),
             removable: can_remove(job, outcome),
             smaller: outcome.and_then(Outcome::sizes),
@@ -282,7 +284,8 @@ pub(super) struct Tally {
     compressing: BTreeSet<JobId>,
     video_compressing: BTreeSet<JobId>,
     active: BTreeSet<JobId>,
-    choosing: BTreeSet<JobId>,
+    choosing: Arc<BTreeSet<JobId>>,
+    replaceable: Arc<BTreeSet<JobId>>,
     finished: BTreeSet<JobId>,
     /// The first file of the round the parts were counted for.
     round_from: Option<JobId>,
@@ -326,6 +329,28 @@ impl Tally {
 
     /// Puts `part` in place of what file `id` added before; `None` when it left the list.
     fn set(&mut self, id: JobId, part: Option<Part>) {
+        let old = self.parts.get(&id).copied();
+        for (ids, before, after) in [
+            (
+                &mut self.choosing,
+                old.is_some_and(|p| p.choosing),
+                part.is_some_and(|p| p.choosing),
+            ),
+            (
+                &mut self.replaceable,
+                old.is_some_and(|p| p.replaceable),
+                part.is_some_and(|p| p.replaceable),
+            ),
+        ] {
+            if before != after {
+                let ids = Arc::make_mut(ids);
+                if after {
+                    ids.insert(id);
+                } else {
+                    ids.remove(&id);
+                }
+            }
+        }
         if let Some(old) = self.parts.remove(&id) {
             if part == Some(old) {
                 self.parts.insert(id, old);
@@ -336,7 +361,6 @@ impl Tally {
                 &mut self.compressing,
                 &mut self.video_compressing,
                 &mut self.active,
-                &mut self.choosing,
                 &mut self.finished,
             ] {
                 set.remove(&id);
@@ -352,7 +376,6 @@ impl Tally {
                 compressing && part.kind == Some(Kind::Video),
             ),
             (&mut self.active, part.is(JobState::is_active)),
-            (&mut self.choosing, part.choosing),
             (&mut self.finished, part.is(JobState::is_finished)),
         ] {
             if yes {
@@ -614,6 +637,17 @@ impl Gracil {
         self.settings.always
     }
 
+    pub fn pending_for(&self, choice: Choice) -> Arc<BTreeSet<JobId>> {
+        Arc::clone(match choice {
+            Choice::Replace => &self.tally.replaceable,
+            Choice::SaveCopy => &self.tally.choosing,
+        })
+    }
+
+    pub fn show_drag_hint(&self) -> bool {
+        !self.settings.shared_result
+    }
+
     pub fn waiting_count(&self) -> usize {
         self.summary.waiting_for_choice
     }
@@ -715,6 +749,33 @@ mod tests {
             original,
             compressed,
         }
+    }
+
+    #[test]
+    fn a_batch_uses_only_the_eligible_files_shown_when_clicked() {
+        let mut queue = Queue::default();
+        queue.add(["first.jpg", "second.jpg"].map(PathBuf::from));
+        let first = queue.jobs()[0].id;
+        let second = queue.jobs()[1].id;
+        let ready = Part {
+            choosing: true,
+            replaceable: true,
+            ..Part::default()
+        };
+        let mut tally = Tally::default();
+        tally.set(first, Some(ready));
+        let clicked = Arc::clone(&tally.replaceable);
+        tally.set(second, Some(ready));
+        tally.set(
+            first,
+            Some(Part {
+                replaceable: false,
+                ..ready
+            }),
+        );
+        assert_eq!(*clicked, BTreeSet::from([first]));
+        assert_eq!(*tally.replaceable, BTreeSet::from([second]));
+        assert_eq!(*tally.choosing, BTreeSet::from([first, second]));
     }
 
     #[test]

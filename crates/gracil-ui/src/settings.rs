@@ -29,6 +29,7 @@ pub struct Settings {
     pub explorer_mini_window: bool,
     /// What to do with every finished video without asking (ADR 0025). `None`, the default,
     /// asks after each one.
+    pub shared_result: bool,
     pub always: Option<Choice>,
 }
 
@@ -38,6 +39,7 @@ impl Default for Settings {
             explorer_menu: true,
             start_with_windows: true,
             explorer_mini_window: true,
+            shared_result: false,
             always: None,
         }
     }
@@ -74,6 +76,7 @@ impl Settings {
             {
                 Some((EXPLORER_MINI_WINDOW, "on")) => settings.explorer_mini_window = true,
                 Some((EXPLORER_MINI_WINDOW, "off")) => settings.explorer_mini_window = false,
+                Some(("shared_result", "on")) => settings.shared_result = true,
                 Some((ALWAYS, "ask")) => settings.always = None,
                 Some((ALWAYS, word)) if data::choice_from(word).is_some() => {
                     settings.always = data::choice_from(word);
@@ -96,10 +99,11 @@ impl Settings {
             path,
             &format!(
                 "{EXPLORER_MENU}={}\n{START_WITH_WINDOWS}={}\n{EXPLORER_MINI_WINDOW}={}\n\
-                 {ALWAYS}={always}\n",
+                 {ALWAYS}={always}\nshared_result={}\n",
                 switch(self.explorer_menu),
                 switch(self.start_with_windows),
                 switch(self.explorer_mini_window),
+                switch(self.shared_result),
             ),
         )
     }
@@ -137,6 +141,7 @@ mod tests {
                 explorer_menu: always.is_some(),
                 start_with_windows: always.is_none(),
                 explorer_mini_window: false,
+                shared_result: true,
                 always,
             };
             saved.write(&path).unwrap();

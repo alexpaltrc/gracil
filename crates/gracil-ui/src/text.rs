@@ -36,18 +36,22 @@ pub struct Text {
     /// The same, once some files are on the list already.
     pub looking_for_more: &'static str,
     pub drop_files_here: &'static str,
-    pub or_choose_files: &'static str,
     pub add_files: &'static str,
     pub view_files: &'static str,
     pub hide_files: &'static str,
+    pub pending: &'static str,
+    pub to_save: &'static str,
+    pub drag_ring: &'static str,
+    pub pending_link: &'static str,
     pub carry_on: &'static str,
     /// After Clear, for a few seconds: the list was cleared, and Undo puts it back.
     pub list_cleared: &'static str,
     pub undo: &'static str,
     pub replace: &'static str,
     pub save_copy: &'static str,
-    pub replace_all: &'static str,
-    pub save_all_copies: &'static str,
+    pub replace_one: &'static str,
+    pub replace_all: fn(&str) -> String,
+    pub save_all_copies: fn(&str) -> String,
     pub clear: &'static str,
     pub clear_list: &'static str,
     pub getting_ready: &'static str,
@@ -231,7 +235,7 @@ impl Text {
         (self.files_left)(count, &number(count))
     }
 
-    /// The count of files left with about how long they take (ADR 0069): `12 files left, about
+    /// The count of files left with about how long they take (ADR 0069): `12 to compress, about
     /// 20 min`.
     pub fn files_left_about(&self, count: usize, time: TimeLeft) -> String {
         format!(
@@ -385,23 +389,27 @@ static ENGLISH: Text = Text {
     looking: "Looking for videos and images…",
     looking_for_more: "looking for more",
     drop_files_here: "Drop videos or images here",
-    or_choose_files: "or choose files",
-    add_files: "Add files",
+    add_files: "Add",
     view_files: "View files",
     hide_files: "Hide files",
+    pending: "Ready to save",
+    to_save: "To save",
+    drag_ring: "Drag the ring to share",
+    pending_link: "View pending",
     carry_on: "Continue",
     list_cleared: "List cleared",
     undo: "Undo",
-    replace: "Replace",
+    replace: "Replace original",
     save_copy: "Save copy",
-    replace_all: "Replace all",
-    save_all_copies: "Save all as copies",
-    clear: "Clear",
+    replace_one: "Replace 1 original",
+    replace_all: |n| format!("Replace {n} originals"),
+    save_all_copies: |n| format!("Save {n} copies"),
+    clear: "Clear list",
     clear_list: "Clear the list",
     getting_ready: "Getting ready",
     waiting: "Waiting",
     ffmpeg_missing: "Gracil is missing part of itself. Download Gracil again from where you got it",
-    inside_zip: "Gracil is still inside its zip. Extract it to a folder first, then open it from there",
+    inside_zip: "Extract Gracil from its zip, then open it from the extracted folder",
     compressing: "Compressing",
     paused: "Paused",
     low_battery: "Low battery · waiting",
@@ -425,14 +433,14 @@ static ENGLISH: Text = Text {
     },
     files_left: |count, written| match count {
         0 => "No files left".to_owned(),
-        1 => "1 file left".to_owned(),
-        _ => format!("{written} files left"),
+        1 => "1 to compress".to_owned(),
+        _ => format!("{written} to compress"),
     },
     unfinished: |count, written| match count {
         1 => "1 file was left unfinished".to_owned(),
         _ => format!("{written} files were left unfinished"),
     },
-    ready: |_, written| format!("{written} more to decide"),
+    ready: |_, written| format!("{written} to save"),
     saved_as: |name| format!("Saved as {name}"),
     replaced_by: |name| format!("Replaced by {name}"),
     open_gracil: "Open Gracil",
@@ -450,7 +458,7 @@ static ENGLISH: Text = Text {
     explorer_mini_window: "Show mini-window when compressing from File Explorer",
     start_with_windows: "Start with Windows",
     prepare_to_delete: "Prepare to delete Gracil",
-    always: "Always",
+    always: "After each file",
     always_choices: ["Replace", "Ask", "Save copy"],
     nothing_to_shrink: "Nothing to make smaller",
     nothing_compressed: "Nothing was compressed",
@@ -497,6 +505,18 @@ static ENGLISH: Text = Text {
                        [stopping_written, written, unchosen_written],
                        looking| {
         let mut parts = Vec::new();
+        match unchosen {
+            0 => {}
+            1 => parts.push(
+                "The finished file still waiting for Replace or Save copy is discarded, and will \
+                 be compressed again next time."
+                    .to_owned(),
+            ),
+            _ => parts.push(format!(
+                "The {unchosen_written} finished files still waiting for Replace or Save copy are \
+                 discarded, and will be compressed again next time."
+            )),
+        }
         match stopping {
             0 => {}
             1 => parts.push(
@@ -513,22 +533,10 @@ static ENGLISH: Text = Text {
             1 => parts.push("1 file waiting is kept for next time.".to_owned()),
             _ => parts.push(format!("{written} files waiting are kept for next time.")),
         }
-        match unchosen {
-            0 => {}
-            1 => parts.push(
-                "The finished file still waiting for Replace or Save copy is discarded, and will \
-                 be compressed again next time."
-                    .to_owned(),
-            ),
-            _ => parts.push(format!(
-                "The {unchosen_written} finished files still waiting for Replace or Save copy are \
-                 discarded, and will be compressed again next time."
-            )),
-        }
         if looking {
             parts.push("Folders still being looked through are kept for next time.".to_owned());
         }
-        parts.join(" ")
+        parts.join("\n")
     },
     failures: Failures {
         no_video: "This file has no video",
@@ -557,23 +565,27 @@ static SPANISH: Text = Text {
     looking: "Buscando videos e imágenes…",
     looking_for_more: "buscando más",
     drop_files_here: "Suelta videos o imágenes aquí",
-    or_choose_files: "o elige archivos",
-    add_files: "Agregar archivos",
+    add_files: "Añadir",
     view_files: "Ver archivos",
     hide_files: "Ocultar archivos",
+    pending: "Listo para guardar",
+    to_save: "Por guardar",
+    drag_ring: "Arrastra el aro para compartir",
+    pending_link: "Ver pendientes",
     carry_on: "Continuar",
     list_cleared: "Lista vaciada",
     undo: "Deshacer",
-    replace: "Reemplazar",
+    replace: "Reemplazar original",
     save_copy: "Guardar copia",
-    replace_all: "Reemplazar todos",
-    save_all_copies: "Guardar todos como copias",
-    clear: "Vaciar",
+    replace_one: "Reemplazar 1 original",
+    replace_all: |n| format!("Reemplazar {n} originales"),
+    save_all_copies: |n| format!("Guardar {n} copias"),
+    clear: "Vaciar lista",
     clear_list: "Vaciar la lista",
     getting_ready: "Preparando",
     waiting: "En espera",
     ffmpeg_missing: "A Gracil le falta una parte. Vuelve a descargarlo de donde lo obtuviste",
-    inside_zip: "Gracil sigue dentro de su zip. Extráelo a una carpeta primero y ábrelo desde ahí",
+    inside_zip: "Extrae Gracil del ZIP y ábrelo desde la carpeta extraída",
     compressing: "Comprimiendo",
     paused: "En pausa",
     low_battery: "Batería baja · en espera",
@@ -593,16 +605,16 @@ static SPANISH: Text = Text {
     less: |amount| format!("{amount} menos"),
     files_left: |count, written| match count {
         0 => "No queda ningún archivo".to_owned(),
-        1 => "Queda 1 archivo".to_owned(),
-        _ => format!("Quedan {written} archivos"),
+        1 => "1 por comprimir".to_owned(),
+        _ => format!("{written} por comprimir"),
     },
     unfinished: |count, written| match count {
         1 => "Quedó 1 archivo sin terminar".to_owned(),
         _ => format!("Quedaron {written} archivos sin terminar"),
     },
     ready: |count, written| match count {
-        1 => "1 más por decidir".to_owned(),
-        _ => format!("{written} más por decidir"),
+        1 => "1 por guardar".to_owned(),
+        _ => format!("{written} por guardar"),
     },
     saved_as: |name| format!("Guardado como {name}"),
     replaced_by: |name| format!("Reemplazado por {name}"),
@@ -621,7 +633,7 @@ static SPANISH: Text = Text {
     explorer_mini_window: "Mostrar miniventana al comprimir desde el Explorador de archivos",
     start_with_windows: "Iniciar con Windows",
     prepare_to_delete: "Preparar para eliminar Gracil",
-    always: "Siempre",
+    always: "Al terminar cada archivo",
     always_choices: ["Reemplazar", "Preguntar", "Guardar copia"],
     nothing_to_shrink: "No hay nada que reducir",
     nothing_compressed: "No se comprimió nada",
@@ -680,6 +692,18 @@ static SPANISH: Text = Text {
                        [stopping_written, written, unchosen_written],
                        looking| {
         let mut parts = Vec::new();
+        match unchosen {
+            0 => {}
+            1 => parts.push(
+                "El archivo terminado que espera Reemplazar o Guardar copia se descarta y se \
+                 volverá a comprimir la próxima vez."
+                    .to_owned(),
+            ),
+            _ => parts.push(format!(
+                "Los {unchosen_written} archivos terminados que esperan Reemplazar o Guardar copia \
+                 se descartan y se volverán a comprimir la próxima vez."
+            )),
+        }
         match stopping {
             0 => {}
             1 => parts.push(
@@ -699,25 +723,13 @@ static SPANISH: Text = Text {
                 "{written} archivos en espera se guardan para la próxima vez."
             )),
         }
-        match unchosen {
-            0 => {}
-            1 => parts.push(
-                "El archivo terminado que espera Reemplazar o Guardar copia se descarta y se \
-                 volverá a comprimir la próxima vez."
-                    .to_owned(),
-            ),
-            _ => parts.push(format!(
-                "Los {unchosen_written} archivos terminados que esperan Reemplazar o Guardar copia \
-                 se descartan y se volverán a comprimir la próxima vez."
-            )),
-        }
         if looking {
             parts.push(
                 "Las carpetas que aún se están revisando se guardan para la próxima vez."
                     .to_owned(),
             );
         }
-        parts.join(" ")
+        parts.join("\n")
     },
     failures: Failures {
         no_video: "Este archivo no tiene video",
@@ -742,7 +754,7 @@ static SPANISH: Text = Text {
 };
 
 /// A count in the user's number format: `15,031`.
-fn number(count: usize) -> String {
+pub(crate) fn number(count: usize) -> String {
     Numbers::system().whole(count as u64)
 }
 
@@ -892,23 +904,23 @@ mod tests {
         );
         assert_eq!(
             en.files_left_about(12, TimeLeft::Minutes(20)),
-            "12 files left, about 20 min"
+            "12 to compress, about 20 min"
         );
         assert_eq!(
             en.files_left_about(1, TimeLeft::Hours(1)),
-            "1 file left, about 1 h"
+            "1 to compress, about 1 h"
         );
         assert_eq!(
             es.files_left_about(12, TimeLeft::Minutes(5)),
-            "Quedan 12 archivos, unos 5 min"
+            "12 por comprimir, unos 5 min"
         );
         assert_eq!(
             es.files_left_about(1, TimeLeft::Hours(1)),
-            "Queda 1 archivo, cerca de 1 h"
+            "1 por comprimir, cerca de 1 h"
         );
         assert_eq!(
             es.files_left_about(1_500, TimeLeft::Hours(3)),
-            "Quedan 1,500 archivos, unas 3 h"
+            "1,500 por comprimir, unas 3 h"
         );
     }
 
@@ -916,20 +928,20 @@ mod tests {
     fn counts_agree_with_their_number() {
         let (en, es) = (Text::get(Language::English), Text::get(Language::Spanish));
         assert_eq!(en.files_left(0), "No files left");
-        assert_eq!(en.files_left(1), "1 file left");
-        assert_eq!(en.files_left(3), "3 files left");
+        assert_eq!(en.files_left(1), "1 to compress");
+        assert_eq!(en.files_left(3), "3 to compress");
         assert_eq!(en.compressing_files(24), "Compressing 24 files");
         assert_eq!(es.compressing_files(1), "Comprimiendo 1 archivo");
         assert_eq!(es.unfinished(1), "Quedó 1 archivo sin terminar");
         assert_eq!(en.unfinished(2), "2 files were left unfinished");
-        assert_eq!(es.ready(1), "1 más por decidir");
-        assert_eq!(es.ready(2), "2 más por decidir");
+        assert_eq!(es.ready(1), "1 por guardar");
+        assert_eq!(es.ready(2), "2 por guardar");
         assert_eq!(es.files_left(0), "No queda ningún archivo");
         assert_eq!(en.in_line(4), "4 more to compress");
         assert_eq!(es.in_line(1), "1 más por comprimir");
         assert_eq!(
             es.files_left(15_031),
-            "Quedan 15,031 archivos",
+            "15,031 por comprimir",
             "in the number format of Windows"
         );
     }

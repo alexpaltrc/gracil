@@ -10,6 +10,13 @@ What's new in each version of Gracil.
   a folder, a chat or an email, just like a file in File Explorer. It gets a copy, and your file
   stays where it is. Once the whole list is done, dragging the ring takes every file at once.
 
+### Improved
+
+- **Save copy** and **Replace original** apply to the file in view. Batch actions show how many
+  files they affect. Open **After each file** to change what happens to future results.
+- **View files** counts results waiting to be saved. Picking a row shows its path.
+  **Stop all** has its own button, and exiting lists what will happen to unfinished work.
+
 ## 1.1 (2026-11-17)
 
 ### Improved

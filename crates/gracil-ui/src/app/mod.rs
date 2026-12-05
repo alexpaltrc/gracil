@@ -68,6 +68,7 @@ pub struct Gracil {
     pub engine: EngineState,
     /// The window files are being dragged over, if any.
     pub hovering: Option<window::Id>,
+    pub editing_default: bool,
     pub drawer_open: bool,
     /// The list was closed and is still folding away (ADR 0056).
     pub drawer_folding: bool,
@@ -233,7 +234,7 @@ pub enum Message {
     Pause,
     Resume,
     Choose(JobId, Choice),
-    ChooseAll(Choice),
+    ChooseAll(Choice, Arc<std::collections::BTreeSet<JobId>>),
     /// The "Always" pill: replace, ask (`None`) or save a copy for every video that finishes.
     Always(Option<Choice>),
     Placed(JobId, Choice, Result<PathBuf, Failure>),
@@ -250,6 +251,8 @@ pub enum Message {
     Undo,
     /// Undo for that press of Clear is gone.
     UndoGone(u64),
+    ToggleDefault,
+    OpenPending,
     ToggleDrawer,
     /// The list finished folding away after being closed.
     DrawerFolded,
@@ -346,6 +349,7 @@ impl Gracil {
             estimate: Estimate::default(),
             engine: EngineState::Starting,
             hovering: None,
+            editing_default: false,
             drawer_open: false,
             drawer_folding: false,
             drawer_scroll: DrawerScroll::default(),
@@ -589,20 +593,18 @@ impl Gracil {
                 self.schedule()
             }
             Message::Choose(id, choice) => self.choose(id, choice),
+            Message::ToggleDefault => {
+                self.editing_default = !self.editing_default;
+                Task::none()
+            }
             Message::Always(always) => {
+                self.editing_default = false;
                 self.settings.always = always;
                 self.save_settings();
                 Task::none()
             }
-            Message::ChooseAll(choice) => {
-                let waiting: Vec<JobId> = self
-                    .queue
-                    .jobs()
-                    .iter()
-                    .map(|job| job.id)
-                    .filter(|&id| self.is_waiting(id))
-                    .collect();
-                Task::batch(waiting.into_iter().map(|id| self.choose(id, choice)))
+            Message::ChooseAll(choice, ids) => {
+                Task::batch(ids.iter().map(|&id| self.choose(id, choice)))
             }
             Message::Placed(id, choice, placed) => {
                 self.placed(id, choice, placed);
@@ -715,6 +717,19 @@ impl Gracil {
                 self.confirming_exit = false;
                 self.preparing_to_delete = false;
                 Task::none()
+            }
+            Message::OpenPending => {
+                self.drawer_open = true;
+                self.selected = self.summary.first_waiting_for_choice;
+                if let Some(index) = self.selected.and_then(|id| {
+                    self.queue
+                        .jobs()
+                        .binary_search_by_key(&id, |job| job.id)
+                        .ok()
+                }) {
+                    self.drawer_scroll = self.drawer_scroll.showing(index);
+                }
+                Task::batch([self.show_main(), self.drawer_scroll.restore()])
             }
             Message::OpenMain => self.show_main(),
             Message::Explain(id) => {

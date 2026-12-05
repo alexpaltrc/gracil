@@ -208,6 +208,13 @@ impl Gracil {
     }
 
     pub(super) fn choose(&mut self, id: JobId, choice: Choice) -> Task<Message> {
+        if !self
+            .outcomes
+            .get(&id)
+            .is_some_and(|outcome| outcome.can_choose(choice))
+        {
+            return Task::none();
+        }
         let Some(source) = self.queue.get(id).map(|job| job.path.clone()) else {
             return Task::none();
         };
@@ -222,9 +229,6 @@ impl Gracil {
         else {
             return Task::none();
         };
-        if *placing {
-            return Task::none();
-        }
         *placing = true;
         *problem = None;
         work::place(temp.clone(), source, extension.clone(), *original, choice)

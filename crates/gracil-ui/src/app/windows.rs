@@ -320,7 +320,12 @@ impl Gracil {
         };
         match gracil_windows::carry_out(handle, &paths) {
             Ok(gracil_windows::Carried::Home) => self.carried = paths,
-            Ok(gracil_windows::Carried::Away) => {}
+            Ok(gracil_windows::Carried::Away) => {
+                if !self.settings.shared_result {
+                    self.settings.shared_result = true;
+                    self.save_settings();
+                }
+            }
             Err(error) => warn!(%error, "could not carry results out of the window"),
         }
     }

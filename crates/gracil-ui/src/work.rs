@@ -187,6 +187,18 @@ impl Outcome {
         matches!(self, Self::Ready { placing: false, .. })
     }
 
+    pub fn can_choose(&self, choice: Choice) -> bool {
+        self.is_waiting()
+            && !(choice == Choice::Replace
+                && matches!(
+                    self,
+                    Self::Ready {
+                        problem: Some(Failure::NameTaken | Failure::ReadOnly),
+                        ..
+                    }
+                ))
+    }
+
     /// The sizes before and after, for a file that came out smaller.
     pub fn sizes(&self) -> Option<Sizes> {
         match self {
