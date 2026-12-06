@@ -14,3 +14,5 @@ outward drag. Exit explains unsaved results first and keeps continuing as the pr
 
 File Explorer options share a tray submenu. When the output extension changes, the format
 appears before the save buttons. The collapsed default says when automatic replacement is on.
+
+Opening the main window hides the mini-window first, so it cannot cover the main window.

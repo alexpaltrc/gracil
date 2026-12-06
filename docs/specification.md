@@ -746,6 +746,9 @@ comes to the tray icon or files come.
 *Update (ADR 0076):* the mini-window shows the small focus, the same one the main window shows
 above an open list, with nothing drawn around it; its ring carries the finished list's check too.
 
+Opening the main window hides the always-on-top mini-window, then restores or opens the
+main window and gives it focus.
+
 # 56. Explorer-triggered mini-window
 
 By default, when compression starts from File Explorer (§57): Gracil receives the jobs, the tray

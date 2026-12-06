@@ -17,6 +17,10 @@ What's new in each version of Gracil.
 - **View files** counts results waiting to be saved. Picking a row shows its path.
   **Stop all** has its own button, and exiting lists what will happen to unfinished work.
 
+### Fixed
+
+- **Open Gracil** brings the main window forward and hides the mini-window.
+
 ## 1.1 (2026-11-17)
 
 ### Improved

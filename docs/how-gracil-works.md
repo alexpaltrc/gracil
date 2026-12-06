@@ -702,8 +702,8 @@ whole list is done, it says so as the big window does: the ring with its green c
 much room was saved, how the list went
 and, with a "!" that opens the big window on the first of them, how many files couldn't be
 compressed. You can drop more files or folders on it. It
-stays open while you do other things; close it with its **×** or by clicking the marble again, and
-use **Open Gracil** in it to get the big window. When Gracil started with Windows, the mini-window
+stays open while you do other things. Close it with **×** or by clicking the marble again.
+**Open Gracil** brings the main window forward and hides the mini-window. When Gracil started with Windows, the mini-window
 is only made the first time you point at the marble, so a Gracil waiting next to the clock all day
 costs as little as it can.
 
