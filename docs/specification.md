@@ -432,7 +432,7 @@ minutes. Worked out from each kind's bytes and measured pace, not from the count
 compresses, then holds how much smaller the file came out, then the finished list's check. What it
 stands for is on a line above it, and how it goes or what to do next below it. The focus has two
 sizes, the ring in its middle or beside the words, and the window shows the one that fits. The line
-under the focus is always one line, with **View files** and **+** as buttons of their own on its
+under the focus is always one line, with **View files** and **Add** as buttons of their own on its
 right. The focus and the list are cards, as Windows 11 draws the surfaces content lies on; the
 focus lights up softly in the accent while files are dragged over the window. What answers a
 choice moves on springs (`motion.rs`).
@@ -463,10 +463,10 @@ file there too.
 
 # 32.2 Sizes (ADR 0036)
 
-A result shows its size before and after under its choices ("120 MB → 78 MB"). The drawer row of a
-placed file says how much smaller and where it went ("−35% · Replaced"). With two or more results on
-the list, the drawer opens with their sum ("In all: 3.4 GB → 2.2 GB, 35% smaller") and the footer
-adds the room freed ("1.2 GB smaller"). Only files still on the list count. Sizes are counted the
+A result shows its size before and after next to its choices ("120 MB → 78 MB"). The drawer says
+whether the result needs saving or where it went. With two or more results the drawer shows
+their sum. The footer counts work left and links to the pending choices. Only files on the
+list count. Sizes are counted the
 way File Explorer counts them (1 KB = 1024 bytes). Every number, sizes and counts alike, is written
 the way Windows writes numbers for the user's region: its decimal mark and its digit grouping
 (*15,031 files*, *1.2 GB* in Mexico; *15.031 archivos*, *1,2 GB* in Spain).
@@ -511,7 +511,7 @@ expose codec choices. Do not require technical setup before starting.
 In the main window, files are compressed as soon as they are added. When a result is ready, the
 window shows how much smaller it is and offers **Replace** and **Save copy** for it; with several
 results waiting, both are offered for all of them at once. A result the user never chooses for is
-discarded, and the original stays as it was. The **Always** setting can answer ahead of time
+discarded, and the original stays as it was. The **After each file** setting can answer ahead of time
 (§66); from File Explorer it decides the same way (ADR 0058).
 
 # 38. Compress and replace
@@ -628,7 +628,7 @@ part of cancellation.
 # 49. Main UI
 
 The empty state is immediately understandable: **Drop videos or images here**, with a way to
-choose files, and the **Always** pill at its foot (ADR 0055, ADR 0057); the list's line comes up
+choose files, and the **After each file** pill at its foot (ADR 0055, ADR 0057); the list's line comes up
 with the first file. Folders can be dropped too. Avoid technical codec terms, terminal-like
 presentation, giant settings pages, dense tables, excessive borders, unnecessary navigation,
 advanced encoder controls and permanent diagnostic information.
@@ -636,7 +636,7 @@ advanced encoder controls and permanent diagnostic information.
 The window opens 440 by 480 (ADR 0076). **Esc** steps back, **Space** pauses and resumes,
 **Ctrl+O** chooses files (ADR 0055). **Tab** and **Shift+Tab** move a focus ring through the
 window's controls, **Enter** or **Space** presses the ringed one, and the arrow keys move
-**Always** (ADR 0059). Gracil follows Windows' **Animation effects** and contrast themes
+**After each file** (ADR 0059). Gracil follows Windows' **Animation effects** and contrast themes
 (ADR 0061).
 
 # 50. Design system
@@ -746,6 +746,9 @@ comes to the tray icon or files come.
 *Update (ADR 0076):* the mini-window shows the small focus, the same one the main window shows
 above an open list, with nothing drawn around it; its ring carries the finished list's check too.
 
+Opening the main window hides the always-on-top mini-window, then restores or opens the
+main window and gives it focus.
+
 # 56. Explorer-triggered mini-window
 
 By default, when compression starts from File Explorer (§57): Gracil receives the jobs, the tray
@@ -768,7 +771,7 @@ ignores commands written for the current user only, so Gracil is in File Explore
   administrator's permission once.
 
 Both start `gracil.exe --explorer` with what was picked, and the running Gracil applies the
-**Always** setting to it. There is no `IExplorerCommand` DLL (ADR 0022 is superseded): File
+**After each file** setting to it. There is no `IExplorerCommand` DLL (ADR 0022 is superseded): File
 Explorer never showed one written for the current user.
 
 # 58. Explorer multi-selection
@@ -778,7 +781,7 @@ file; a folder shows **Gracil** with **Compress videos and images**, **Compress 
 **Compress images only** ([ADR 0035](decisions/0035-explorer-folders-and-always.md),
 [ADR 0058](decisions/0058-explorer-send-to-and-main-menu.md)). **Send to → Gracil** sends files
 and folders the same way, both kinds. The words are fixed; the running Gracil applies
-**Always**: set, the files are compressed in the background as it says; at **Ask**, the window
+**After each file**: set, the files are compressed in the background as it says; at **Ask**, the window
 opens and asks.
 
 Folders are looked through away from the window, folder by folder, and work starts with the
@@ -809,7 +812,7 @@ windows-rs in gracil-windows. Do not migrate the application to C++.
 6. Optionally open the mini-window according to the setting.
 7. Process the files.
 
-No console window. Do not initialize the main window unless needed. With **Always** at **Ask**
+No console window. Do not initialize the main window unless needed. With **After each file** at **Ask**
 there is no action, so the main window opens and asks.
 
 # 63. Additive Explorer requests
@@ -838,13 +841,12 @@ name, icons with an amber "Dev" band, data and place in Windows (ADR 0082).
 
 # 66. Settings philosophy
 
-Settings stay intentionally small. In the tray menu: **Show mini-window when compressing from
-File Explorer** (default ON), **Show Gracil in Send to** (ADR 0050, ADR 0058) and **Start with
-Windows** (ADR 0054), both default ON, and **Show Gracil in File Explorer's menu…** (ADR 0058),
-off until the user turns it on and Windows' permission is given. Do not add GPU/CPU/codec
+Settings stay intentionally small. In the tray menu, **File Explorer integration** groups **Show mini-window when compressing from
+File Explorer** (default ON), **Show Gracil in Send to** (ADR 0050, ADR 0058), on by default, and **Show Gracil in File Explorer's menu…** (ADR 0058),
+off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. Do not add GPU/CPU/codec
 selection, bitrate, FFmpeg arguments, thread count or advanced encoder configuration.
 
-In the main window, requested by the product owner: **Always**, a pill reading **Replace · Ask ·
+In the main window, requested by the product owner: **After each file**, a control showing the current default, opening a pill reading **Replace · Ask ·
 Save copy** (ADR 0025, ADR 0060). **Ask**, the default, asks after each file as in §37.1; an end
 answers that question ahead of time for every file that finishes afterwards.
 
@@ -988,7 +990,7 @@ Gracil compresses images with the same philosophy as video:
   sliders, presets or advanced options (§66).
 - **The same flows.** Drop images on the main window or the mini-window, or send them from File
   Explorer (§58). The same choices after compressing: **Replace** or **Save copy**, and the
-  **Always** setting (ADR 0025). The same safe replacement (§39) and collision-safe names (§40).
+  **After each file** setting (ADR 0025). The same safe replacement (§39) and collision-safe names (§40).
 - **Never reject an image** because it is unusual; fall back to simpler ways first. A result that
   is not smaller is not kept (§40.1).
 - **Keep what matters**: date taken, orientation, color profile and the other metadata people

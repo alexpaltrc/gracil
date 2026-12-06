@@ -1,6 +1,6 @@
 # 0076 — The ring stays, and the window lays itself out around it
 
-**Status:** Accepted, built (2026-11-16). Decided by the product owner, who asked for the main
+**Status:** Accepted, built (2026-11-16). Decided by the product owner, who asked for the main Display details revised in [0084](0084-saving-results.md).
 window and the mini-window to be reviewed and made over where they fell short. Keeps Focus +
 Drawer (spec §31, §79). Changes the look decided in [ADR 0038](0038-a-ring-without-its-track.md),
 [ADR 0039](0039-a-clear-done.md) and [ADR 0056](0056-the-list-unfolds.md).

@@ -43,6 +43,10 @@ impl Gracil {
                 self.preparing_to_delete = false;
                 Task::none()
             }
+            Key::Back if self.editing_default && !in_mini => {
+                self.editing_default = false;
+                Task::none()
+            }
             Key::Back if in_mini => self.close_mini(),
             Key::Back => {
                 if self.selected.is_some() {

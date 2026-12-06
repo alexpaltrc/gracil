@@ -25,8 +25,8 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DispatchMessageW, GetMessageW, HICON, MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG,
-    PostMessageW, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
+    DestroyMenu, DispatchMessageW, GetMessageW, HICON, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
     SPI_SETCLIENTAREAANIMATION, SPI_SETHIGHCONTRAST, SetForegroundWindow, SetMenuDefaultItem,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU,
     WM_ENDSESSION, WM_MOUSEMOVE, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDCLASSEXW,
@@ -84,6 +84,7 @@ pub struct TrayMenu {
     pub explorer_menu: String,
     /// The setting for Gracil being in File Explorer's main menu.
     pub explorer_main_menu: String,
+    pub explorer_integration: String,
     /// The setting for showing the mini-window when compressing from File Explorer.
     pub explorer_mini_window: String,
     /// The setting for Gracil starting with Windows.
@@ -118,6 +119,7 @@ struct Shared {
     open: Vec<u16>,
     explorer_menu: Vec<u16>,
     explorer_main_menu: Vec<u16>,
+    explorer_integration: Vec<u16>,
     explorer_mini_window: Vec<u16>,
     start_with_windows: Vec<u16>,
     prepare_to_delete: Vec<u16>,
@@ -164,6 +166,7 @@ impl Tray {
             open: wide(&menu.open),
             explorer_menu: wide(&menu.explorer_menu),
             explorer_main_menu: wide(&menu.explorer_main_menu),
+            explorer_integration: wide(&menu.explorer_integration),
             explorer_mini_window: wide(&menu.explorer_mini_window),
             start_with_windows: wide(&menu.start_with_windows),
             prepare_to_delete: wide(&menu.prepare_to_delete),
@@ -454,20 +457,36 @@ fn show_menu(window: HWND, x: i32, y: i32) {
             START_WITH_WINDOWS,
             shared.start_with_windows.as_ptr(),
         );
+        let submenu = CreatePopupMenu();
+        let explorer = if !submenu.is_null()
+            && AppendMenuW(
+                menu,
+                MF_POPUP,
+                submenu as usize,
+                shared.explorer_integration.as_ptr(),
+            ) != 0
+        {
+            submenu
+        } else {
+            if !submenu.is_null() {
+                DestroyMenu(submenu);
+            }
+            menu
+        };
         AppendMenuW(
-            menu,
+            explorer,
             MF_STRING | menu_check,
             EXPLORER_MENU,
             shared.explorer_menu.as_ptr(),
         );
         AppendMenuW(
-            menu,
+            explorer,
             MF_STRING | main_menu_check,
             EXPLORER_MAIN_MENU,
             shared.explorer_main_menu.as_ptr(),
         );
         AppendMenuW(
-            menu,
+            explorer,
             MF_STRING | explorer_check,
             EXPLORER_MINI_WINDOW,
             shared.explorer_mini_window.as_ptr(),

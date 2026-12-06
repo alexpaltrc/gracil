@@ -27,7 +27,7 @@ people watching normally see no difference. Photos are measured the same way, wi
 and made with jpegli, Google's modern JPEG compressor.
 
 🛡️ **Your original is safe.** Gracil never writes over a file while it works. You see the result
-first, `120 MB → 78 MB`, and choose **Replace** or **Save copy**. A replaced file keeps its name
+first, `120 MB → 78 MB`, and choose **Save copy** or **Replace original**. A replaced file keeps its name
 and creation date, so it still sorts in the same place. If the result wouldn't be clearly
 smaller, there is no result to choose. If anything goes wrong, even a power cut, your original is
 put back.
@@ -81,9 +81,8 @@ you don't have to think about.
 ## Compress from File Explorer
 
 Select videos, photos or whole folders, then right-click and choose **Send to → Gracil**. Gracil
-puts itself there the first time it opens. The line at the foot of its window, **Always:
-Replace · Ask · Save copy**, decides what happens when a file is done, so a folder can be
-compressed without a single click more.
+puts itself there the first time it opens. At the foot of its window, open **After each file**
+to choose **Replace**, **Ask** or **Save copy** for files that finish next.
 
 ## Download
 

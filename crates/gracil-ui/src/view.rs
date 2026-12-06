@@ -227,19 +227,23 @@ fn key(of: impl Hash) -> u64 {
 /// go (ADR 0042). A quiet line, never a dialog (spec §2.3).
 fn offer(state: &Gracil) -> Element<'_, Message> {
     note(row![
-        text(state.text.unfinished(state.offered.len()))
-            .size(size::CAPTION)
-            .style(style::muted),
         keyed(
             Scope::Main,
-            button(text(state.text.carry_on).size(size::CAPTION))
-                .style(style::quiet_button)
-                .on_press(Message::ContinueUnfinished)
+            button(
+                text(format!(
+                    "{} · {}",
+                    state.text.carry_on,
+                    state.text.unfinished(state.offered.len())
+                ))
+                .size(size::CAPTION)
+            )
+            .style(style::quiet_button)
+            .on_press(Message::ContinueUnfinished)
         ),
         keyed(
             Scope::Main,
             hint(
-                button(text("×").size(size::CAPTION))
+                button(text(state.text.leave_files).size(size::CAPTION))
                     .style(style::quiet_button)
                     .on_press(Message::LetGoUnfinished),
                 state.text.forget_unfinished,
@@ -286,22 +290,30 @@ fn always(state: &Gracil) -> Element<'_, Message> {
             _ => None,
         })
     });
-    container(
-        row![
-            hint(
-                text(state.text.always)
-                    .size(size::CAPTION)
-                    .style(style::muted),
-                state.text.always_tip,
-            ),
-            pill,
-        ]
-        .spacing(space::S)
-        .align_y(Center),
-    )
-    .center_x(Fill)
-    .center_y(ALWAYS)
-    .into()
+    let label = if state.editing_default {
+        format!("{} ▴", state.text.close_default)
+    } else if state.always() == Some(Choice::Replace) {
+        format!("{} ▾", state.text.automatic_replace)
+    } else {
+        format!(
+            "{} · {} ▾",
+            state.text.always, state.text.always_choices[selected]
+        )
+    };
+    let toggle = keyed(
+        Scope::Main,
+        hint(
+            button(text(label).size(size::CAPTION))
+                .style(style::quiet_button)
+                .on_press(Message::ToggleDefault),
+            state.text.always_tip,
+        ),
+    );
+    let mut lines = row![toggle].spacing(space::S).align_y(Center);
+    if state.editing_default {
+        lines = lines.push(pill);
+    }
+    container(lines).center_x(Fill).center_y(ALWAYS).into()
 }
 
 /// Which view the focus shows, as a number that changes when the view does, so the new one can
@@ -316,7 +328,7 @@ fn shown(state: &Gracil, lit: bool, large: bool) -> u64 {
     } else if state.selected.is_none() && state.finished().is_some() {
         key((2, large))
     } else if let Some(job) = state.focused() {
-        match ring(state, job, true) {
+        match ring(state, job, false) {
             Some(_) => key((2, large)),
             None => key((3, job.id, large)),
         }
@@ -342,17 +354,24 @@ fn focus<'a>(state: &'a Gracil, lit: bool, room: &Room) -> Element<'a, Message> 
     }
     match state.focused() {
         Some(job) if !room.large() => small_file(state, job, Scope::Main, surface),
-        Some(job) => match ring(state, job, true) {
+        Some(job) => match ring(state, job, false) {
             Some(ring) => large(file_scene(state, job, ring), surface, room.lift()),
             None => ringless(state, job),
         },
         None if state.gathering > 0 => text(state.text.looking).size(size::TITLE).into(),
         None => {
-            let mut empty = column![
-                text(state.text.drop_files_here).size(size::TITLE),
+            let instruction = cannot_work(state).unwrap_or(state.text.drop_files_here);
+            let empty = column![
+                text(instruction)
+                    .size(if cannot_work(state).is_some() {
+                        size::BODY
+                    } else {
+                        size::TITLE
+                    })
+                    .align_x(Center),
                 keyed(
                     Scope::Main,
-                    button(text(state.text.or_choose_files).size(size::BODY))
+                    button(text(state.text.choose_files).size(size::BODY))
                         .style(style::quiet_button)
                         .on_press(Message::ChooseFiles)
                 ),
@@ -360,14 +379,6 @@ fn focus<'a>(state: &'a Gracil, lit: bool, room: &Room) -> Element<'a, Message> 
             .spacing(space::S)
             .align_x(Center)
             .max_width(320);
-            if let Some(notice) = cannot_work(state) {
-                empty = empty.push(
-                    text(notice)
-                        .size(size::CAPTION)
-                        .style(style::muted)
-                        .align_x(Center),
-                );
-            }
             empty.into()
         }
     }
@@ -522,21 +533,24 @@ fn file_scene<'a>(state: &'a Gracil, job: &'a Job, ring: Dial) -> Scene<'a> {
         .align_x(Center);
     let outcome = state.outcomes.get(&job.id);
     match outcome {
-        Some(Outcome::Ready {
-            placing,
-            extension,
-            problem,
-            ..
-        }) => {
-            below = below.push(choices(state, job, Scope::Main, !placing, *problem));
-            if let Some(change) = format_change(job, extension) {
+        Some(ready @ Outcome::Ready { extension, .. }) => {
+            if let Some(change) = format_change(state, job, extension) {
                 below = below.push(caption(change));
             }
+            below = below.push(choices(state, job, Scope::Main, ready));
         }
         Some(Outcome::Placed { choice, path, .. }) => {
             below = below.push(caption(placed_caption(state, job, *choice, path)));
         }
         _ => {}
+    }
+    if matches!(ring.face, Face::Working(_)) {
+        below = below.push(keyed(
+            Scope::Main,
+            button(text(state.text.stop_all).size(size::CAPTION))
+                .style(style::quiet_button)
+                .on_press(Message::Cancel),
+        ));
     }
     if let Some(back) = way_back(state) {
         below = below.push(back);
@@ -594,13 +608,19 @@ fn done_scene<'a>(state: &'a Gracil, finished: &Finished) -> Scene<'a> {
                 .align_x(Center),
         );
     }
+    if finished.compressed > 0 && state.show_drag_hint() {
+        below = below.push(caption((state.text.drag_ring)(
+            finished.compressed,
+            &crate::text::number(finished.compressed),
+        )));
+    }
     // The way to a new start: back to the empty window, ready for the next files.
     below = below.push(
         container(keyed(
             Scope::Main,
             button(text(state.text.clear_list).size(size::BODY))
                 .padding([space::XS, space::M])
-                .style(style::action_button)
+                .style(style::quiet_button)
                 .on_press(Message::Clear),
         ))
         .padding(Padding::default().top(space::S)),
@@ -699,15 +719,20 @@ fn small_file<'a>(
 ) -> Element<'a, Message> {
     let mini = scope == Scope::Mini;
     // Stopping is for the main window, where it is clear what stops (spec §55).
-    let ring = ring(state, job, !mini);
+    let ring = ring(state, job, false);
     let name_chars = if mini {
         MINI_NAME_CHARS
     } else {
         LARGE_NAME_CHARS
     };
-    let (name, name_key, shown) = heading(state, job, ring.as_ref(), name_chars, size::BODY);
+    let (name, name_key, mut shown) = heading(state, job, ring.as_ref(), name_chars, size::BODY);
+    if mini && state.is_waiting(job.id) {
+        shown.label = state.text.pending.to_owned();
+    }
     let explain = if mini {
         Explain::Link(job.id)
+    } else if state.selected == Some(job.id) {
+        Explain::Below
     } else {
         Explain::Hover
     };
@@ -715,30 +740,33 @@ fn small_file<'a>(
     let outcome = state.outcomes.get(&job.id);
     match outcome {
         // The choice is made right here.
-        Some(Outcome::Ready {
-            placing, problem, ..
-        }) => {
-            details = details.push(choices(state, job, scope, !placing, *problem));
+        Some(ready @ Outcome::Ready { extension, .. }) => {
+            if let Some(change) = format_change(state, job, extension) {
+                details = details.push(caption(change));
+            }
+            details = details.push(choices(state, job, scope, ready));
         }
         Some(Outcome::Placed { choice, path, .. }) => {
             details = details.push(caption(placed_caption(state, job, *choice, path)));
         }
         _ => {}
     }
+    if !mini
+        && ring
+            .as_ref()
+            .is_some_and(|r| matches!(r.face, Face::Working(_)))
+    {
+        details = details.push(keyed(
+            Scope::Main,
+            button(text(state.text.stop_all).size(size::CAPTION))
+                .style(style::quiet_button)
+                .on_press(Message::Cancel),
+        ));
+    }
     if mini {
-        // Results that finish while another file compresses come up here, one by one, after it.
-        let shown_waiting = state.is_waiting(job.id);
-        let mut later = Vec::new();
-        match state.waiting_count() - usize::from(shown_waiting) {
-            0 => {}
-            n => later.push(state.text.ready(n)),
-        }
-        match state.waiting_to_compress() {
-            0 => {}
-            n => later.push(state.text.in_line(n)),
-        }
-        if !later.is_empty() {
-            details = details.push(caption(later.join("  ·  ")));
+        let waiting = state.waiting_to_compress();
+        if waiting > 0 {
+            details = details.push(caption(state.text.in_line(waiting)));
         }
     } else if let Some(back) = way_back(state) {
         details = details.push(back);
@@ -833,6 +861,13 @@ fn mini(state: &Gracil, window: window::Id) -> Element<'_, Message> {
             key(1),
             text(state.text.release_to_add).size(size::BODY).into(),
         )
+    } else if state.waiting_count() > 1 && state.left() == 0 {
+        (
+            key(5),
+            text(state.text.ready(state.waiting_count()))
+                .size(size::BODY)
+                .into(),
+        )
     } else if let Some(finished) = finished {
         (key(2), small_done(state, &finished, Scope::Mini, surface))
     } else {
@@ -845,11 +880,8 @@ fn mini(state: &Gracil, window: window::Id) -> Element<'_, Message> {
                 (key(3), text(state.text.looking).size(size::BODY).into())
             }
             None => {
-                let mut empty =
-                    column![text(state.text.drop_files_here).size(size::BODY)].spacing(space::XS);
-                if let Some(notice) = cannot_work(state) {
-                    empty = empty.push(text(notice).size(size::CAPTION).style(style::muted));
-                }
+                let empty =
+                    text(cannot_work(state).unwrap_or(state.text.drop_files_here)).size(size::BODY);
                 (key(4), empty.into())
             }
         }
@@ -865,10 +897,25 @@ fn mini(state: &Gracil, window: window::Id) -> Element<'_, Message> {
         Space::new().height(Fill),
         keyed(
             Scope::Mini,
-            button(text(state.text.open_gracil).size(size::CAPTION))
-                .padding([space::XS, space::S])
-                .style(style::quiet_button)
-                .on_press(Message::OpenMain)
+            button(
+                text(if state.waiting_count() > 1 {
+                    format!(
+                        "{} ({})",
+                        state.text.pending_link,
+                        crate::text::number(state.waiting_count())
+                    )
+                } else {
+                    state.text.open_gracil.to_owned()
+                })
+                .size(size::CAPTION)
+            )
+            .padding([space::XS, space::S])
+            .style(style::quiet_button)
+            .on_press(if state.waiting_count() > 1 {
+                Message::OpenPending
+            } else {
+                Message::OpenMain
+            })
         ),
     ]
     .align_x(iced::Right);
@@ -907,10 +954,7 @@ fn exit_question(state: &Gracil) -> Element<'_, Message> {
     };
     column![
         text(question).size(size::TITLE),
-        text(explanation)
-            .size(size::BODY)
-            .style(style::muted)
-            .align_x(Center),
+        text(explanation).size(size::BODY).style(style::muted),
         // Carrying on is the safe answer, so it is the one in the accent, first, as in Windows'
         // own dialogs; leaving is still one click away.
         row![
@@ -937,43 +981,39 @@ fn exit_question(state: &Gracil) -> Element<'_, Message> {
     .into()
 }
 
-/// Whether `choice` can be made now: not while a result is being put in place, and not Replace
-/// again once another file turned out to have the new name, or the original turned out to be
-/// read-only, since it would fail the same way.
-fn can_choose(enabled: bool, problem: Option<Failure>, choice: Choice) -> bool {
-    enabled
-        && !(choice == Choice::Replace
-            && matches!(problem, Some(Failure::NameTaken | Failure::ReadOnly)))
-}
-
 /// Replace and Save copy, the two things to do with a finished result (ADR 0009): full size in
 /// the main window, smaller in the mini-window.
-fn choices(
-    state: &Gracil,
-    job: &Job,
-    scope: Scope,
-    enabled: bool,
-    problem: Option<Failure>,
-) -> Element<'static, Message> {
+fn choices(state: &Gracil, job: &Job, scope: Scope, ready: &Outcome) -> Element<'static, Message> {
     let (text_size, padding, spacing) = match scope {
         Scope::Main => (size::BODY, [space::XS, space::M], space::S),
         // Five pixels above and below make it at least 24 pixels tall, easy to hit.
         Scope::Mini => (size::CAPTION, [5.0, space::S], space::XS),
     };
     let action = |label: &'static str, choice: Choice| {
-        let can = can_choose(enabled, problem, choice);
+        let can = ready.can_choose(choice);
         keyed_if(
             scope,
             can,
             button(text(label).size(text_size))
                 .padding(padding)
-                .style(style::action_button)
+                .style(if choice == Choice::SaveCopy {
+                    style::action_button
+                } else {
+                    style::quiet_button
+                })
                 .on_press_maybe(can.then_some(Message::Choose(job.id, choice))),
         )
     };
     row![
-        action(state.text.replace, Choice::Replace),
-        action(state.text.save_copy, Choice::SaveCopy)
+        action(state.text.save_copy, Choice::SaveCopy),
+        action(
+            if scope == Scope::Mini {
+                state.text.always_choices[0]
+            } else {
+                state.text.replace
+            },
+            Choice::Replace
+        )
     ]
     .spacing(spacing)
     .into()
@@ -996,15 +1036,15 @@ fn placed_caption(state: &Gracil, job: &Job, choice: Choice, path: &std::path::P
 
 /// Every video becomes an MP4 (ADR 0012), and every image other than a PNG a JPEG, or a PNG when
 /// it has transparency (ADR 0034). When that changes the name, say so before the user chooses,
-/// in the plainest way there is: `IMG_0042.MOV → .mp4`.
-fn format_change(job: &Job, output: &OsStr) -> Option<String> {
+/// as the output format. The final filename can depend on the choice and existing files.
+fn format_change(state: &Gracil, job: &Job, output: &OsStr) -> Option<String> {
     if job.path.extension() == Some(output) {
         return None;
     }
     Some(format!(
-        "{} → .{}",
-        shorten(&job.file_name(), LARGE_NAME_CHARS),
-        output.to_string_lossy()
+        "{} · {}",
+        state.text.output_format,
+        output.to_string_lossy().to_ascii_uppercase()
     ))
 }
 
@@ -1102,7 +1142,7 @@ fn detail(state: &Gracil, job: &Job) -> Status {
             problem,
             ..
         }) => Status {
-            label: state.text.change(*sizes),
+            label: format!("{} · {}", state.text.pending, state.text.change(*sizes)),
             notice: problem.map(|failure| state.text.failure(failure)),
         },
         Some(Outcome::Placed { sizes, .. }) => Status::plain(state.text.change(*sizes)),
@@ -1111,19 +1151,21 @@ fn detail(state: &Gracil, job: &Job) -> Status {
 }
 
 /// The drawer says what happened to a result in a few words, since the focus shows the details:
-/// how much smaller, and where it went (`−35%  ·  Replaced`).
+/// whether it still needs saving or what the user chose.
 fn drawer_status(state: &Gracil, job: &Job) -> Status {
     match state.outcomes.get(&job.id) {
-        Some(Outcome::Placed { choice, sizes, .. }) => {
-            let placed = match choice {
-                Choice::Replace => state.text.replaced,
-                Choice::SaveCopy => state.text.copy_saved,
-            };
-            Status::plain(format!(
-                "{}  ·  {placed}",
-                state.text.shrunk(sizes.smaller_by())
-            ))
-        }
+        Some(Outcome::Ready {
+            placing: false,
+            problem,
+            ..
+        }) => Status {
+            label: state.text.to_save.to_owned(),
+            notice: problem.map(|failure| state.text.failure(failure)),
+        },
+        Some(Outcome::Placed { choice, .. }) => Status::plain(match choice {
+            Choice::Replace => state.text.replaced,
+            Choice::SaveCopy => state.text.copy_saved,
+        }),
         _ => status(state, job),
     }
 }
@@ -1192,34 +1234,35 @@ fn name(job: &Job, max_chars: usize, text_size: f32) -> Element<'static, Message
 /// list and the way to add files. Always one line: what doesn't fit gives way, the least needed
 /// first (ADR 0076).
 fn footer(state: &Gracil) -> Element<'_, Message> {
+    let waiting = state.waiting_count();
     let toggle = if state.drawer_open {
-        state.text.hide_files
+        state.text.hide_files.to_owned()
+    } else if waiting > 0 {
+        format!("{} ({})", state.text.view_files, state.text.ready(waiting))
     } else {
-        state.text.view_files
+        state.text.view_files.to_owned()
     };
-    let quiet = |label: &'static str, text_size: f32, message: Message| {
-        button(text(label).size(text_size).line_height(1.0))
-            .padding([space::XS, space::S])
-            .style(style::quiet_button)
-            .on_press(message)
+    let quiet = |label: String, message| {
+        keyed(
+            Scope::Main,
+            button(text(label).size(size::CAPTION))
+                .padding([space::XS, space::S])
+                .style(style::quiet_button)
+                .on_press(message),
+        )
     };
-    let list = keyed(
-        Scope::Main,
-        quiet(toggle, size::CAPTION, Message::ToggleDrawer),
+    let taken = measure(&toggle, size::CAPTION)
+        + measure(state.text.add_files, size::CAPTION)
+        + 6.0 * space::S;
+    let list = quiet(
+        toggle,
+        if waiting > 0 && !state.drawer_open {
+            Message::OpenPending
+        } else {
+            Message::ToggleDrawer
+        },
     );
-    let add = keyed(
-        Scope::Main,
-        hint(
-            // Two pixels up, where the sign sits level with the middle of the words beside it.
-            quiet("+", size::TITLE, Message::ChooseFiles).padding(
-                Padding::new(space::S)
-                    .top(space::XS - 2.0)
-                    .bottom(space::XS + 2.0),
-            ),
-            state.text.add_files,
-        ),
-    );
-    let taken = measure(toggle, size::CAPTION) + measure("+", size::TITLE) + 6.0 * space::S;
+    let add = quiet(state.text.add_files.to_owned(), Message::ChooseFiles);
     let room = state.main_size.width - 2.0 * space::M - space::S - taken;
     row![
         container(
@@ -1244,57 +1287,38 @@ fn summary(state: &Gracil, room: f32) -> String {
     if state.selected.is_none() && state.finished().is_some() {
         return String::new();
     }
-    // Each part with how much it is needed, the lower the more.
-    let mut parts = Vec::new();
-    // How many are left, once there are any: with none left, the rest says it (ADR 0066). With
-    // about how long they take, once that is known well enough (ADR 0069).
-    match (state.left(), state.time_left()) {
-        (0, _) => {}
-        (left, Some(time)) => parts.push((0, state.text.files_left_about(left, time))),
-        (left, None) => parts.push((0, state.text.files_left(left))),
+    let left = state.left();
+    if left == 0 {
+        return if state.gathering > 0 {
+            state.text.looking_for_more.to_owned()
+        } else {
+            String::new()
+        };
     }
-    // "More" to decide: besides the result already shown large, as in the mini-window.
-    let shown_waiting = state.focused().is_some_and(|job| state.is_waiting(job.id));
-    match state.waiting_count() - usize::from(shown_waiting) {
-        0 => {}
-        n => parts.push((1, state.text.ready(n))),
-    }
-    // The room freed so far, once there is more than one result to add up (spec §32.2).
-    let (total, results) = state.total();
-    if results >= 2 {
-        parts.push((3, state.text.less(total)));
-    }
+    let count = state.text.files_left(left);
+    let mut label = state.time_left().map_or_else(
+        || count.clone(),
+        |time| state.text.files_left_about(left, time),
+    );
     if state.gathering > 0 {
-        parts.push((2, state.text.looking_for_more.to_owned()));
+        let scanning = format!("{label} · {}", state.text.looking_for_more);
+        if measure(&scanning, size::CAPTION) <= room {
+            return scanning;
+        }
     }
-    if parts.is_empty() {
-        parts.push((0, state.text.files_left(0)));
+    if measure(&label, size::CAPTION) > room {
+        label = count;
     }
-    let line = |parts: &[(u8, String)]| {
-        parts
-            .iter()
-            .map(|(_, part)| part.as_str())
-            .collect::<Vec<_>>()
-            .join("  ·  ")
-    };
-    while parts.len() > 1 && measure(&line(&parts), size::CAPTION) > room {
-        let least = parts
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, (need, _))| *need)
-            .map_or(0, |(index, _)| index);
-        parts.remove(least);
+    if measure(&label, size::CAPTION) <= room {
+        label
+    } else {
+        String::new()
     }
-    // Still too long: the count alone, without how long it takes.
-    if measure(&line(&parts), size::CAPTION) > room && state.left() > 0 {
-        return state.text.files_left(state.left());
-    }
-    line(&parts)
 }
 
 /// The list: a card of its own, `height` tall.
 fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
-    let quiet = |label: &'static str, message: Option<Message>| {
+    let quiet = |label: String, message: Option<Message>| {
         keyed_if(
             Scope::Main,
             message.is_some(),
@@ -1305,26 +1329,39 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
         )
     };
 
-    let mut header = row![].align_y(Center).height(DRAWER_HEADER);
+    let mut header = row![].align_y(Center);
+    let mut header_width = 0.0;
     if state.waiting_count() >= 2 {
-        header = header
-            .push(quiet(
-                state.text.replace_all,
-                Some(Message::ChooseAll(Choice::Replace)),
-            ))
-            .push(quiet(
-                state.text.save_all_copies,
-                Some(Message::ChooseAll(Choice::SaveCopy)),
-            ));
+        for choice in [Choice::SaveCopy, Choice::Replace] {
+            let ids = state.pending_for(choice);
+            let count = crate::text::number(ids.len());
+            let label = match choice {
+                Choice::SaveCopy => (state.text.save_all_copies)(&count),
+                Choice::Replace if ids.len() == 1 => (state.text.replace_one).to_owned(),
+                Choice::Replace => (state.text.replace_all)(&count),
+            };
+            if !ids.is_empty() {
+                header_width += measure(&label, size::CAPTION) + 2.0 * space::S;
+                header = header.push(quiet(label, Some(Message::ChooseAll(choice, ids))));
+            }
+        }
     }
     let any_removable = state.any_removable();
-    header = header.push(Space::new().width(Fill)).push(quiet(
-        state.text.clear,
+    let clear = quiet(
+        state.text.clear.into(),
         any_removable.then_some(Message::Clear),
-    ));
+    );
+    let header: Element<'_, Message> =
+        if header_width + measure(state.text.clear, size::CAPTION) + 4.0 * space::S
+            > state.main_size.width - 2.0 * space::M
+        {
+            column![header, clear].into()
+        } else {
+            header.push(Space::new().width(Fill)).push(clear).into()
+        };
 
     let (total, done) = state.total();
-    let in_all = (done >= 2).then(|| caption(state.text.in_all(total)));
+    let in_all = (done >= 2 && state.selected.is_none()).then(|| caption(state.text.in_all(total)));
 
     let jobs = state.queue.jobs();
     let shown = state.drawer_scroll.rows(jobs.len(), height);
@@ -1342,7 +1379,7 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
         .spacing(space::M)
         .align_y(Center);
         let remove = quiet(
-            "×",
+            "×".into(),
             state.can_remove(job).then_some(Message::Remove(job.id)),
         );
         row![
@@ -1374,6 +1411,19 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
             container(line)
                 .padding([0.0, space::S])
                 .center_y(DRAWER_SUM),
+        );
+    }
+    if let Some(job) = state.selected.and_then(|id| state.queue.get(id)) {
+        content = content.push(
+            scrollable(
+                text(job.path.display().to_string())
+                    .size(size::CAPTION)
+                    .wrapping(Wrapping::None),
+            )
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new(),
+            ))
+            .height(32),
         );
     }
     content = content.push(

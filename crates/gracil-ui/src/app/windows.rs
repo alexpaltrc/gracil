@@ -164,12 +164,17 @@ impl Gracil {
         self.mini_shown
     }
 
-    /// Opens the main window, or brings it forward if it is open already.
+    /// Hides the always-on-top mini-window before opening or restoring the main window.
     pub(super) fn show_main(&mut self) -> Task<Message> {
+        let hide_mini = self.close_mini();
+        hide_mini.chain(self.open_or_restore_main())
+    }
+
+    fn open_or_restore_main(&mut self) -> Task<Message> {
         // Whatever went wrong is in plain view now.
         self.unseen_problem = None;
         if let Some(id) = self.main {
-            return Task::batch([window::minimize(id, false), window::gain_focus(id)]);
+            return window::minimize(id, false).chain(window::gain_focus(id));
         }
         let (id, open) = window::open(window::Settings {
             size: crate::view::WINDOW,
@@ -192,7 +197,7 @@ impl Gracil {
             Ok(home) => home,
             Err(error) => {
                 warn!(%error, "could not move a new window aside");
-                return Task::batch([show, self.in_view(id)]);
+                return show.chain(self.in_view(id));
             }
         };
         self.revealing.insert(id, (handle, 0, home));
@@ -217,7 +222,7 @@ impl Gracil {
     /// window's first moment.
     fn in_view(&mut self, id: window::Id) -> Task<Message> {
         if self.main == Some(id) {
-            self.start_engine()
+            window::gain_focus(id).chain(self.start_engine())
         } else {
             Task::none()
         }
@@ -320,7 +325,13 @@ impl Gracil {
         };
         match gracil_windows::carry_out(handle, &paths) {
             Ok(gracil_windows::Carried::Home) => self.carried = paths,
-            Ok(gracil_windows::Carried::Away) => {}
+            Ok(gracil_windows::Carried::Away) => {
+                if !self.settings.shared_result {
+                    self.settings.shared_result = true;
+                    self.save_settings();
+                }
+            }
+            Ok(gracil_windows::Carried::Cancelled) => {}
             Err(error) => warn!(%error, "could not carry results out of the window"),
         }
     }
