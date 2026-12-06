@@ -317,6 +317,7 @@ impl Gracil {
             open: text.open_gracil.to_owned(),
             explorer_menu: text.explorer_menu.to_owned(),
             explorer_main_menu: text.explorer_main_menu.to_owned(),
+            explorer_integration: text.explorer_integration.to_owned(),
             explorer_mini_window: text.explorer_mini_window.to_owned(),
             start_with_windows: text.start_with_windows.to_owned(),
             prepare_to_delete: text.prepare_to_delete.to_owned(),

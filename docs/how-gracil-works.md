@@ -214,7 +214,7 @@ deleted and your original stays exactly as it was. If you exit Gracil first, Gra
 leaving, and the file is compressed again the next time you carry on.
 
 Every compressed video is an MP4 (see "One format: MP4" below). When that gives it a new name,
-Gracil shows it under the buttons before you choose: `IMG_0042.MOV → .mp4`. Replacing
+Gracil shows the output format next to the choice, for example **Output format · MP4**. Replacing
 then creates `IMG_0042.mp4` and removes `IMG_0042.MOV`. If an `IMG_0042.mp4` already exists
 there, Gracil replaces nothing and a **!** explains why; you can still save a copy.
 

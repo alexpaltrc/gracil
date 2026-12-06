@@ -11,3 +11,6 @@ The footer separates work remaining from choices pending. The main window gives 
 separate keyboard target. Selecting a row exposes its path. The mini-window can open the main
 list at a pending result. The main completion view explains dragging until the first successful
 outward drag. Exit explains unsaved results first and keeps continuing as the primary action.
+
+File Explorer options share a tray submenu. When the output extension changes, the format
+appears before the save buttons. The collapsed default says when automatic replacement is on.

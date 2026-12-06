@@ -292,6 +292,8 @@ fn always(state: &Gracil) -> Element<'_, Message> {
     });
     let label = if state.editing_default {
         format!("{} ▴", state.text.close_default)
+    } else if state.always() == Some(Choice::Replace) {
+        format!("{} ▾", state.text.automatic_replace)
     } else {
         format!(
             "{} · {} ▾",
@@ -532,10 +534,10 @@ fn file_scene<'a>(state: &'a Gracil, job: &'a Job, ring: Dial) -> Scene<'a> {
     let outcome = state.outcomes.get(&job.id);
     match outcome {
         Some(ready @ Outcome::Ready { extension, .. }) => {
-            below = below.push(choices(state, job, Scope::Main, ready));
-            if let Some(change) = format_change(job, extension) {
+            if let Some(change) = format_change(state, job, extension) {
                 below = below.push(caption(change));
             }
+            below = below.push(choices(state, job, Scope::Main, ready));
         }
         Some(Outcome::Placed { choice, path, .. }) => {
             below = below.push(caption(placed_caption(state, job, *choice, path)));
@@ -607,10 +609,9 @@ fn done_scene<'a>(state: &'a Gracil, finished: &Finished) -> Scene<'a> {
         );
     }
     if finished.compressed > 0 && state.show_drag_hint() {
-        below = below.push(caption(format!(
-            "{} ({})",
-            state.text.drag_ring,
-            crate::text::number(finished.compressed)
+        below = below.push(caption((state.text.drag_ring)(
+            finished.compressed,
+            &crate::text::number(finished.compressed),
         )));
     }
     // The way to a new start: back to the empty window, ready for the next files.
@@ -739,7 +740,10 @@ fn small_file<'a>(
     let outcome = state.outcomes.get(&job.id);
     match outcome {
         // The choice is made right here.
-        Some(ready @ Outcome::Ready { .. }) => {
+        Some(ready @ Outcome::Ready { extension, .. }) => {
+            if let Some(change) = format_change(state, job, extension) {
+                details = details.push(caption(change));
+            }
             details = details.push(choices(state, job, scope, ready));
         }
         Some(Outcome::Placed { choice, path, .. }) => {
@@ -1032,15 +1036,15 @@ fn placed_caption(state: &Gracil, job: &Job, choice: Choice, path: &std::path::P
 
 /// Every video becomes an MP4 (ADR 0012), and every image other than a PNG a JPEG, or a PNG when
 /// it has transparency (ADR 0034). When that changes the name, say so before the user chooses,
-/// in the plainest way there is: `IMG_0042.MOV → .mp4`.
-fn format_change(job: &Job, output: &OsStr) -> Option<String> {
+/// as the output format. The final filename can depend on the choice and existing files.
+fn format_change(state: &Gracil, job: &Job, output: &OsStr) -> Option<String> {
     if job.path.extension() == Some(output) {
         return None;
     }
     Some(format!(
-        "{} → .{}",
-        shorten(&job.file_name(), LARGE_NAME_CHARS),
-        output.to_string_lossy()
+        "{} · {}",
+        state.text.output_format,
+        output.to_string_lossy().to_ascii_uppercase()
     ))
 }
 
