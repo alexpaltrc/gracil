@@ -1,0 +1,702 @@
+//! The stage: the picture of the file being made lighter, the line around it that says how far
+//! the work has gone, the files that wait on its left and the ones done on its right.
+//!
+//! Files only ever travel one way: in, lighter, out. Each picture on the stage is one actor that
+//! is sent from place to place, never one that goes away while another like it appears.
+
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::time::Duration;
+
+use gpui::{
+    AnyElement, App, Div, Hsla, Instant, LineCap, LineJoin, ObjectFit, PathBuilder, PathStyle,
+    StrokeOptions, Window, canvas, div, img, point, prelude::*, px,
+};
+use gracil_core::media::Kind;
+use gracil_core::queue::JobId;
+
+use super::icons::{Icon, icon};
+use super::picture::{self, Picture};
+use super::scene::{Moment, Scene, Tone};
+use super::spring::{Spring, mix, stretch};
+use super::theme::{Palette, faded};
+use crate::app::Gracil;
+
+/// Between a picture and the line around it.
+const GAP: f32 = 6.0;
+const LINE: f32 = 3.0;
+/// The corners of a picture in the middle.
+const CORNER: f32 = 8.0;
+/// How long a file stays in the middle at the least, so a run of quick images can be followed.
+const STAYS_FOR: Duration = Duration::from_millis(600);
+/// What a file with no picture yet is taken to look like.
+const PLAIN_SHAPE: f32 = 1.2;
+
+/// A rectangle in the window.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub const fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self { x, y, w, h }
+    }
+
+    pub fn around(x: f32, y: f32, w: f32, h: f32) -> Self {
+        Self::new(x - w / 2.0, y - h / 2.0, w, h)
+    }
+
+    pub fn centre(self) -> (f32, f32) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+
+    /// The largest rectangle of `shape` inside this one, in its middle.
+    fn fitting(self, shape: f32) -> Self {
+        let (x, y) = self.centre();
+        let w = self.w.min(self.h * shape);
+        Self::around(x, y, w, w / shape)
+    }
+
+    fn scaled(self, by: f32) -> Self {
+        let (x, y) = self.centre();
+        Self::around(x, y, self.w * by, self.h * by)
+    }
+
+    fn grown(self, by: f32) -> Self {
+        Self::new(
+            self.x - by,
+            self.y - by,
+            self.w + 2.0 * by,
+            self.h + 2.0 * by,
+        )
+    }
+
+    pub fn mixed(self, to: Self, share: f32) -> Self {
+        Self::new(
+            mix(self.x, to.x, share),
+            mix(self.y, to.y, share),
+            mix(self.w, to.w, share),
+            mix(self.h, to.h, share),
+        )
+    }
+
+    pub fn place(self) -> Div {
+        div()
+            .absolute()
+            .left(px(self.x))
+            .top(px(self.y))
+            .w(px(self.w.max(0.0)))
+            .h(px(self.h.max(0.0)))
+    }
+}
+
+/// Where the stage is: the room for the picture in the middle, and how far to its sides the piles
+/// stand, if there is room for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    pub middle: Rect,
+    pub aside: Option<f32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// Waiting: the nearest is 0.
+    Next(usize),
+    Middle,
+    /// Done: the latest is 0.
+    Done(usize),
+    /// Everything is done, and the last files stand together in the middle.
+    Together(usize),
+    /// Off the list, on its way out.
+    Leaving,
+}
+
+struct Actor {
+    id: JobId,
+    kind: Kind,
+    role: Role,
+    picture: Option<Picture>,
+    shape: f32,
+    /// Its own middle and size, before it is drawn lighter.
+    x: Spring,
+    y: Spring,
+    w: Spring,
+    h: Spring,
+    weight: Spring,
+    seen: Spring,
+}
+
+#[derive(Default)]
+struct Shape {
+    /// The line's own rectangle, which takes the shape of whatever stands in the middle.
+    springs: Option<[Spring; 4]>,
+}
+
+pub struct Stage {
+    actors: Vec<Actor>,
+    frame: Shape,
+    /// How far the line has gone, and whether it can be seen.
+    share: Spring,
+    line: Spring,
+    /// How much of the empty place is seen: its icon and its firmer edge.
+    empty: Spring,
+    /// Files are held over the window.
+    lit: Spring,
+    /// The file in the middle, and since when.
+    middle: Option<(JobId, Instant)>,
+    room: Option<Room>,
+    /// Where files were let go over the window, for the next ones to come from.
+    dropped_at: Option<(f32, f32)>,
+}
+
+impl Stage {
+    pub fn new() -> Self {
+        Self {
+            actors: Vec::new(),
+            frame: Shape::default(),
+            share: Spring::share(0.0),
+            line: Spring::light(1.0),
+            empty: Spring::light(1.0),
+            lit: Spring::share(0.0),
+            middle: None,
+            room: None,
+            dropped_at: None,
+        }
+    }
+
+    pub fn dropped_at(&mut self, x: f32, y: f32) {
+        self.dropped_at = Some((x, y));
+    }
+
+    /// Sends everything on the stage where `scene` wants it, moves it on to `now` and says
+    /// whether anything still moves.
+    pub fn follow(
+        &mut self,
+        scene: &Scene,
+        gracil: &Gracil,
+        room: Room,
+        lit: bool,
+        cx: &mut App,
+    ) -> bool {
+        let now = cx.background_executor().now();
+        let still = cx.reduce_motion();
+        // A window being resized carries everything along at once.
+        let resized = self.room.replace(room).is_some_and(|before| before != room);
+
+        let middle = self.middle_now(scene, now);
+        let waits = middle != scene.centre;
+        // At the end the one in the middle stays there, and the others come to it.
+        let standing = self
+            .actors
+            .iter()
+            .find(|actor| matches!(actor.role, Role::Middle | Role::Together(0)))
+            .map(|actor| actor.id)
+            .filter(|id| {
+                gracil
+                    .outcomes
+                    .get(id)
+                    .is_some_and(|it| it.sizes().is_some())
+            });
+        let cast = cast(scene, middle, standing);
+        for actor in &mut self.actors {
+            if !cast.iter().any(|(id, _)| *id == actor.id) {
+                actor.role = if let Some(job) = gracil.queue.get(actor.id)
+                    && scene.moment != Moment::Empty
+                {
+                    // Still on the list, only out of sight: it tucks in behind its pile.
+                    match actor.role {
+                        Role::Next(_) => Role::Next(3),
+                        Role::Leaving => Role::Leaving,
+                        _ if !job.state.is_finished() => Role::Next(3),
+                        _ => Role::Done(3),
+                    }
+                } else {
+                    Role::Leaving
+                };
+            }
+        }
+        for (id, role) in cast {
+            let Some(job) = gracil.queue.get(id) else {
+                continue;
+            };
+            let picture = picture::picture(job, true, cx);
+            let index = self.actors.iter().position(|actor| actor.id == id);
+            let index = index.unwrap_or_else(|| {
+                let start = self.entrance(role, room);
+                self.actors.push(Actor {
+                    id,
+                    kind: job.kind,
+                    role,
+                    picture: None,
+                    shape: PLAIN_SHAPE,
+                    x: Spring::place(start.0),
+                    y: Spring::place(start.1),
+                    w: Spring::place(start.2),
+                    h: Spring::place(start.2 / PLAIN_SHAPE),
+                    weight: Spring::share(1.0),
+                    seen: Spring::light(0.0),
+                });
+                self.actors.len() - 1
+            });
+            let actor = &mut self.actors[index];
+            actor.role = role;
+            if let Some(picture) = picture {
+                actor.shape = picture.shape.clamp(0.4, 2.6);
+                actor.picture = Some(picture);
+            }
+        }
+        // Whoever waits comes from here; the drop point is only for the files just dropped.
+        self.dropped_at = None;
+
+        let mut moving = waits;
+        for actor in &mut self.actors {
+            let (rect, weight, seen) = actor.goal(room, scene);
+            let (x, y) = rect.centre();
+            let goals = [x, y, rect.w, rect.h];
+            let springs = [&mut actor.x, &mut actor.y, &mut actor.w, &mut actor.h];
+            for (spring, goal) in springs.into_iter().zip(goals) {
+                if resized {
+                    spring.put(goal);
+                } else {
+                    spring.send(goal, now);
+                }
+                moving |= spring.moves(now, still);
+            }
+            actor.weight.send(weight, now);
+            actor.seen.send(seen, now);
+            moving |= actor.weight.moves(now, still);
+            moving |= actor.seen.moves(now, still);
+        }
+        self.actors
+            .retain(|actor| actor.seen.target() > 0.0 || actor.seen.value() > 0.0);
+
+        let frame = self.frame_goal(scene, room);
+        let goals = [frame.x, frame.y, frame.w, frame.h];
+        let springs = self
+            .frame
+            .springs
+            .get_or_insert_with(|| goals.map(Spring::place));
+        for (spring, goal) in springs.iter_mut().zip(goals) {
+            if resized {
+                spring.put(goal);
+            } else {
+                spring.send(goal, now);
+            }
+            moving |= spring.moves(now, still);
+        }
+        let finished = scene.moment == Moment::Finished;
+        let share = scene
+            .line
+            .unwrap_or(if finished { 1.0 } else { self.share.target() });
+        // Bit by bit it only has to keep up; a leap is worth seeing.
+        if (share - self.share.value()).abs() < 0.02 && !self.share.moves(now, still) {
+            self.share.put(share);
+        } else {
+            self.share.send(share, now);
+        }
+        let empty = scene.moment == Moment::Empty;
+        // At the end it comes full circle before it goes.
+        let closing = finished && self.line.value() > 0.0 && self.share.value() < 0.97;
+        self.line
+            .send(f32::from(empty || scene.line.is_some() || closing), now);
+        self.empty.send(f32::from(empty), now);
+        self.lit.send(f32::from(lit), now);
+        moving |= self.share.moves(now, still);
+        moving |= self.line.moves(now, still);
+        moving |= self.empty.moves(now, still);
+        moving |= self.lit.moves(now, still);
+        moving
+    }
+
+    /// The file in the middle.
+    pub fn shown(&self) -> Option<JobId> {
+        self.middle.map(|(id, _)| id)
+    }
+
+    /// The file in the middle now: the scene's, once the one before it has been seen.
+    fn middle_now(&mut self, scene: &Scene, now: Instant) -> Option<JobId> {
+        let wanted = scene.centre;
+        if let Some((shown, since)) = self.middle
+            && Some(shown) != wanted
+            && scene.moment == Moment::Working
+            && now.saturating_duration_since(since) < STAYS_FOR
+        {
+            return Some(shown);
+        }
+        if self.middle.map(|(shown, _)| shown) != wanted {
+            self.middle = wanted.map(|id| (id, now));
+        }
+        wanted
+    }
+
+    /// Where a file new to the stage starts: where it was let go, or off to the side it comes
+    /// from.
+    fn entrance(&self, role: Role, room: Room) -> (f32, f32, f32) {
+        if let Some((x, y)) = self.dropped_at {
+            return (x, y, 72.0);
+        }
+        let (x, y) = room.middle.centre();
+        let aside = room.aside.unwrap_or(room.middle.w * 0.6);
+        match role {
+            Role::Done(_) | Role::Leaving => (x + aside, y, 40.0),
+            _ => (x - aside - 24.0, y, 40.0),
+        }
+    }
+
+    fn frame_goal(&self, scene: &Scene, room: Room) -> Rect {
+        let standing = self
+            .actors
+            .iter()
+            .find(|actor| matches!(actor.role, Role::Middle | Role::Together(0)));
+        match standing {
+            Some(actor) if scene.moment != Moment::Empty => {
+                room.middle.fitting(actor.shape).grown(GAP)
+            }
+            _ => room.middle.fitting(1.4).grown(GAP),
+        }
+    }
+
+    /// Draws the stage, taken a `share` of the way from where it stands to `header`, the small
+    /// place it keeps above the list.
+    pub fn draw(
+        &self,
+        header: Option<(Rect, f32)>,
+        tone: Tone,
+        palette: &Palette,
+        window: &Window,
+    ) -> Vec<AnyElement> {
+        let share = header.map_or(0.0, |(_, share)| share);
+        let scale = window.scale_factor();
+        let mut drawn = Vec::new();
+
+        // Back to front: the piles, the latest on top; then the middle.
+        let mut order: Vec<&Actor> = self.actors.iter().collect();
+        order.sort_by_key(|actor| match actor.role {
+            Role::Leaving => 0,
+            Role::Next(place) | Role::Done(place) => 10 - place.min(9),
+            Role::Together(place) => 30 - place.min(9),
+            Role::Middle => 40,
+        });
+        for actor in order {
+            let (mut rect, mut seen) = (actor.rect(), actor.seen.value());
+            let mut corner = CORNER.min(rect.w * 0.12);
+            if let Some((header, _)) = header {
+                let small = header.fitting(actor.shape).scaled(actor.weight.value());
+                if matches!(actor.role, Role::Middle | Role::Together(0)) {
+                    rect = rect.mixed(small, share);
+                    corner = mix(corner, 4.0, share);
+                } else {
+                    // The piles tuck in behind the picture as it goes.
+                    rect = rect.mixed(small.scaled(0.6), share);
+                    seen *= 1.0 - stretch(share, 0.0, 0.45);
+                }
+            }
+            if seen > 0.0 {
+                drawn.push(portrait(
+                    rect,
+                    corner,
+                    seen,
+                    actor.picture.as_ref(),
+                    actor.kind,
+                    palette,
+                    scale,
+                ));
+            }
+        }
+
+        let line = self.line.value();
+        let (lit, empty) = (self.lit.value(), self.empty.value());
+        if let Some(springs) = &self.frame.springs
+            && line.max(lit) > 0.0
+        {
+            let [x, y, w, h] = springs.map(|spring| spring.value());
+            let mut frame = Rect::new(x, y, w, h);
+            let mut width = LINE;
+            if let Some((header, _)) = header {
+                let shape = (frame.w - 2.0 * GAP) / (frame.h - 2.0 * GAP).max(1.0);
+                frame = frame.mixed(header.fitting(shape).grown(4.0), share);
+                width = mix(LINE, 2.0, share);
+            }
+            let frame = frame.grown(6.0 * lit);
+            let inner = CORNER.min((frame.w - 2.0 * GAP) * 0.12);
+            let corner = mix(inner + GAP, 8.0, share);
+            let track = super::theme::mix(palette.track, palette.edge, empty * 0.55);
+            let track = super::theme::mix(track, palette.accent, lit.clamp(0.0, 1.0));
+            drawn.push(outline(
+                frame,
+                corner,
+                mix(width, 1.5, empty * (1.0 - lit)),
+                1.0,
+                faded(track, line.max(lit)),
+            ));
+            let color = match tone {
+                Tone::Going => palette.accent,
+                Tone::Held => palette.edge,
+                Tone::Good => palette.good,
+                Tone::Amiss => palette.warn,
+            };
+            drawn.push(outline(
+                frame,
+                corner,
+                width,
+                self.share.value(),
+                faded(color, line * (1.0 - empty)),
+            ));
+            if empty > 0.0 {
+                let (x, y) = frame.centre();
+                let color = super::theme::mix(palette.soft, palette.accent, lit.clamp(0.0, 1.0));
+                drawn.push(
+                    Rect::around(x, y + 4.0 * lit, 32.0, 32.0)
+                        .place()
+                        .opacity(empty.clamp(0.0, 1.0))
+                        .child(icon(Icon::Arrive, 32.0, color))
+                        .into_any_element(),
+                );
+            }
+        }
+        drawn
+    }
+
+    /// Where the picture in the middle is, to press or carry it.
+    pub fn middle(&self, header: Option<(Rect, f32)>) -> Option<Rect> {
+        let actor = self
+            .actors
+            .iter()
+            .find(|actor| matches!(actor.role, Role::Middle | Role::Together(0)))?;
+        let rect = actor.rect();
+        Some(match header {
+            Some((header, share)) => rect.mixed(
+                header.fitting(actor.shape).scaled(actor.weight.value()),
+                share,
+            ),
+            None => rect,
+        })
+    }
+
+    #[cfg(test)]
+    pub fn someone_in_the_middle(&self) -> bool {
+        let Some(room) = self.room else { return false };
+        self.actors.iter().any(|actor| {
+            let rect = actor.rect();
+            let (x, _) = rect.centre();
+            actor.seen.value() > 0.5 && (x - room.middle.centre().0).abs() < room.middle.w * 0.75
+        })
+    }
+}
+
+fn cast(scene: &Scene, middle: Option<JobId>, standing: Option<JobId>) -> Vec<(JobId, Role)> {
+    if scene.moment == Moment::Empty {
+        return Vec::new();
+    }
+    if scene.moment == Moment::Finished && scene.done.len() > 1 {
+        let others = scene
+            .done
+            .iter()
+            .copied()
+            .filter(|id| Some(*id) != standing);
+        return standing
+            .into_iter()
+            .chain(others)
+            .take(3)
+            .enumerate()
+            .map(|(place, id)| (id, Role::Together(place)))
+            .collect();
+    }
+    let mut cast: Vec<(JobId, Role)> = middle.map(|id| (id, Role::Middle)).into_iter().collect();
+    let aside = |cast: &[(JobId, Role)], ids: &[JobId]| -> Vec<JobId> {
+        ids.iter()
+            .copied()
+            .filter(|id| !cast.iter().any(|(other, _)| other == id))
+            .collect()
+    };
+    for (place, id) in aside(&cast, &scene.next).into_iter().enumerate() {
+        cast.push((id, Role::Next(place)));
+    }
+    for (place, id) in aside(&cast, &scene.done).into_iter().enumerate() {
+        cast.push((id, Role::Done(place)));
+    }
+    cast
+}
+
+impl Actor {
+    /// Where it should be, how light, and whether it is seen.
+    fn goal(&self, room: Room, scene: &Scene) -> (Rect, f32, f32) {
+        let (x, y) = room.middle.centre();
+        let pile = |side: f32, place: usize| {
+            let Some(aside) = room.aside else {
+                return (Rect::around(x, y, 24.0, 24.0), 1.0, 0.0);
+            };
+            // Each one further back is smaller and peeks out on the far side.
+            let back = place.min(3) as f32;
+            let size = 52.0 * (1.0 - 0.14 * back);
+            let rect =
+                Rect::around(x + side * (aside + 9.0 * back), y, size, size).fitting(self.shape);
+            let seen = f32::from(place < 3);
+            (rect, 1.0, seen)
+        };
+        match self.role {
+            Role::Middle => (room.middle.fitting(self.shape), scene.weight, 1.0),
+            Role::Next(place) => pile(-1.0, place),
+            Role::Done(place) => pile(1.0, place),
+            Role::Together(place) => {
+                // With words beside them they keep to their place.
+                let (large, small, apart) = match room.aside {
+                    Some(_) => (0.88, 0.7, 0.34),
+                    None => (0.78, 0.56, 0.24),
+                };
+                let size = [large, small, small][place.min(2)];
+                let side = [0.0, 1.0, -1.0][place.min(2)] * room.middle.w * apart;
+                let rect = Rect::around(x + side, y, room.middle.w * size, room.middle.h * size)
+                    .fitting(self.shape);
+                (rect, 1.0, if place < 3 { 1.0 } else { 0.0 })
+            }
+            Role::Leaving => {
+                let aside = room.aside.unwrap_or(room.middle.w * 0.6);
+                let w = self.w.value().min(room.middle.w * 0.5);
+                (
+                    Rect::around(x + aside + 80.0, y, w, w / self.shape),
+                    self.weight.target(),
+                    0.0,
+                )
+            }
+        }
+    }
+
+    fn rect(&self) -> Rect {
+        Rect::around(
+            self.x.value(),
+            self.y.value(),
+            self.w.value(),
+            self.h.value(),
+        )
+        .scaled(self.weight.value())
+    }
+}
+
+/// A file's picture, or a plain one with what kind it is while there is none.
+pub fn portrait(
+    rect: Rect,
+    corner: f32,
+    seen: f32,
+    picture: Option<&Picture>,
+    kind: Kind,
+    palette: &Palette,
+    scale: f32,
+) -> AnyElement {
+    let seen = seen.clamp(0.0, 1.0);
+    let place = rect.place().rounded(px(corner));
+    let plain = super::theme::mix(palette.ground, palette.ink, 0.1);
+    let clear = picture.is_some_and(|picture| picture.clear);
+    match picture.and_then(|picture| picture.at(rect.w * scale)) {
+        Some(image) => place
+            .opacity(seen)
+            // What is transparent in it shows this, never the pictures behind.
+            .when(clear, |place| place.bg(plain))
+            .child(
+                img(image)
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(corner)),
+            )
+            .into_any_element(),
+        None => {
+            let side = (rect.w.min(rect.h) * 0.36).clamp(12.0, 36.0);
+            let shape = match kind {
+                Kind::Video => Icon::Video,
+                Kind::Image => Icon::Photo,
+            };
+            place
+                .opacity(seen)
+                .bg(plain)
+                .when(palette.contrast, |place| {
+                    place.border_1().border_color(palette.ink)
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(shape, side, palette.soft))
+                .into_any_element()
+        }
+    }
+}
+
+/// The edge of a rounded rectangle, from the middle of its top round to the right, as far as
+/// `share` of the way.
+pub fn outline(rect: Rect, corner: f32, width: f32, share: f32, color: Hsla) -> AnyElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let share = share.clamp(0.0, 1.0);
+            if share <= 0.0 || color.a <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
+                return;
+            }
+            let corner = corner.min(rect.w / 2.0).min(rect.h / 2.0);
+            let (across, down) = (rect.w - 2.0 * corner, rect.h - 2.0 * corner);
+            let bend = FRAC_PI_2 * corner;
+            let mut left = (2.0 * (across + down) + 4.0 * bend) * share;
+            let at = |x: f32, y: f32| {
+                point(
+                    bounds.origin.x + px(rect.x + x),
+                    bounds.origin.y + px(rect.y + y),
+                )
+            };
+            let mut path =
+                PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: width,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..StrokeOptions::default()
+                }));
+            path.move_to(at(rect.w / 2.0, 0.0));
+            // Each side, then the corner after it, for as long as there is line left.
+            let sides = [
+                ((rect.w / 2.0, 0.0), (1.0, 0.0), across / 2.0),
+                ((rect.w, corner), (0.0, 1.0), down),
+                ((rect.w - corner, rect.h), (-1.0, 0.0), across),
+                ((0.0, rect.h - corner), (0.0, -1.0), down),
+                ((corner, 0.0), (1.0, 0.0), across / 2.0),
+            ];
+            let corners = [
+                ((rect.w - corner, corner), -FRAC_PI_2),
+                ((rect.w - corner, rect.h - corner), 0.0),
+                ((corner, rect.h - corner), FRAC_PI_2),
+                ((corner, corner), PI),
+            ];
+            for (index, ((x, y), (dx, dy), length)) in sides.into_iter().enumerate() {
+                let run = length.min(left);
+                path.line_to(at(x + dx * run, y + dy * run));
+                left -= run;
+                if left <= 0.01 {
+                    break;
+                }
+                if let Some(((x, y), from)) = corners.get(index).copied() {
+                    let run = bend.min(left);
+                    let to = from + run / corner;
+                    path.arc_to(
+                        point(px(corner), px(corner)),
+                        px(0.0),
+                        false,
+                        true,
+                        at(x + corner * to.cos(), y + corner * to.sin()),
+                    );
+                    left -= run;
+                    if left <= 0.01 {
+                        break;
+                    }
+                }
+            }
+            if share >= 1.0 {
+                path.close();
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}

@@ -6,7 +6,7 @@ members = ["crates/*"]
 # Single source of truth for the Gracil version. See docs/development/versioning.md.
 version = "1.2.0-dev"
 edition = "2024"
-rust-version = "1.98"
+rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 repository = "https://github.com/alexpaltrc/gracil"
@@ -51,11 +51,13 @@ yuvxyb = "0.4.2"
 gracil-core = { path = "crates/gracil-core" }
 gracil-windows = { path = "crates/gracil-windows" }
 embed-resource = "3.0.11"
-iced = { version = "0.14.0", default-features = false, features = ["wgpu-bare", "tiny-skia", "thread-pool", "canvas", "advanced"] }
-# Only for its features: the window draws with Direct3D 12 alone, so Vulkan, OpenGL and the rest
-# of WGPU's ways to draw are left out of Gracil (ADR 0066). Kept in step with Iced's own WGPU.
-wgpu = { version = "=27.0.1", default-features = false, features = ["dx12", "wgsl", "std", "parking_lot"] }
+futures = "0.3.31"
+# The interface. Fixed to one commit of its main branch: the last published version lacks Windows
+# fixes Gracil needs (ADR 0095).
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "c267f389bcaee615f712d2dfcd9c6154471852d7", default-features = false }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "c267f389bcaee615f712d2dfcd9c6154471852d7", default-features = false }
 log = "0.4.34"
+raw-window-handle = "0.6.2"
 rfd = { version = "0.17.2", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -63,5 +65,5 @@ thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std", "ansi"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
-windows-sys = { version = "0.61.2", features = ["Wdk_Graphics_Direct3D", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
+windows-sys = { version = "0.61.2", features = ["Wdk_Graphics_Direct3D", "Wdk_System_SystemServices", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Performance", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

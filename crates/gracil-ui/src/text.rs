@@ -43,26 +43,22 @@ pub struct Text {
     pub add_to_batch: &'static str,
     pub add_folders_to_batch: &'static str,
     pub new_batch: &'static str,
-    pub section_attention: &'static str,
-    pub section_saved: &'static str,
-    pub section_other: &'static str,
+    section_other: &'static str,
     pub review_files: &'static str,
+    pub retry: &'static str,
     pub retry_files: fn(&str) -> String,
     pub view_files: &'static str,
     pub show_in_folder: &'static str,
     pub cannot_show_in_folder: &'static str,
     pub hide_files: &'static str,
-    pub pending: &'static str,
     pub to_save: &'static str,
-    pub drag_ring: fn(usize, &str) -> String,
-    pub output_format: &'static str,
-    pub automatic_replace: &'static str,
+    /// Results can be dragged out: with this many pictures on the stage.
+    pub drag_out: fn(usize) -> &'static str,
     pub explorer_integration: &'static str,
     pub close_default: &'static str,
     pub carry_on: &'static str,
     /// After Clear, for a few seconds: the list was cleared, and Undo puts it back.
     pub list_cleared: &'static str,
-    pub new_batch_started: &'static str,
     pub undo: &'static str,
     pub replace: &'static str,
     pub save_copy: &'static str,
@@ -80,8 +76,9 @@ pub struct Text {
     pub paused: &'static str,
     /// A laptop's battery is low: the file waits to be plugged in (ADR 0063).
     pub low_battery: &'static str,
-    /// What the dial's bottom button does, shown in place of its square under the pointer.
     pub stop_all: &'static str,
+    pub pause: &'static str,
+    pub resume: &'static str,
     pub saving: &'static str,
     pub not_compressed: &'static str,
     /// A file already about as small as it gets (ADR 0029, ADR 0033).
@@ -89,7 +86,6 @@ pub struct Text {
     pub cancelled: &'static str,
     pub replaced: &'static str,
     pub copy_saved: &'static str,
-    pub replaced_the_original: &'static str,
     pub choose_files: &'static str,
     pub choose_folders: &'static str,
     pub media_filter: &'static str,
@@ -139,25 +135,20 @@ pub struct Text {
     tray_review: &'static str,
     /// The tray's tip and the window's title while results wait for a choice and nothing runs.
     tray_waiting: fn(usize, &str) -> String,
-    smaller: fn(u32) -> String,
+    counter: fn(&str, &str) -> String,
+    files: fn(usize, &str) -> String,
     in_all: fn(&str, u32) -> String,
     copies_size: fn(&str) -> String,
     space_freed: fn(&str) -> String,
     /// The count, and the count written in the user's number format.
-    compressing_files: fn(usize, &str) -> String,
-    files_left: fn(usize, &str) -> String,
     unfinished: fn(usize, &str) -> String,
     ready: fn(usize, &str) -> String,
     compressed: fn(usize, &str) -> String,
     already: fn(usize, &str) -> String,
     failed: fn(usize, &str) -> String,
-    saved_as: fn(&str) -> String,
-    replaced_by: fn(&str) -> String,
     tray_tip: fn(TrayState) -> String,
-    /// The time left by itself, for the tray's tip and the window's title, and after the count
-    /// of files left, each with the time written in the user's number format (ADR 0069).
+    /// The time left by itself, for the tray's tip and the window's title, with the time written in the user's number format (ADR 0069).
     time_left: fn(TimeLeft, &str) -> String,
-    about: fn(TimeLeft, &str) -> String,
     /// What Exit stops: how many files are being worked on, how many wait, and how many results
     /// wait for a choice, each also written; and whether folders are still being looked through.
     exit_explanation: fn([usize; 3], [&str; 3], bool) -> String,
@@ -193,9 +184,22 @@ impl Text {
         }
     }
 
-    /// `smaller_by` is a share of the original, from 0 to 1.
-    pub fn smaller(&self, smaller_by: f64) -> String {
-        (self.smaller)(rounded_percent(smaller_by))
+    /// How many of the files are done: `3 of 8`.
+    pub fn counter(&self, done: usize, files: usize) -> String {
+        (self.counter)(&number(done), &number(files))
+    }
+
+    pub fn files(&self, count: usize) -> String {
+        (self.files)(count, &number(count))
+    }
+
+    pub fn need_attention(&self, count: usize) -> String {
+        (self.failed)(count, &number(count))
+    }
+
+    /// About how long is left: `about 20 min left`.
+    pub fn time_left(&self, time: TimeLeft) -> String {
+        (self.time_left)(time, &time_number(time))
     }
 
     /// A file size the way File Explorer counts it, in KB, MB or GB: `78 MB`, `1.2 GB`.
@@ -246,27 +250,10 @@ impl Text {
 
     /// The drawer's short form: `−35%`.
     pub fn shrunk(&self, smaller_by: f64) -> String {
-        format!("−{}%", rounded_percent(smaller_by))
-    }
-
-    /// Files on the list not finished yet.
-    /// What the ring stands for while it shows the whole list (ADR 0034, item 13).
-    pub fn compressing_files(&self, count: usize) -> String {
-        (self.compressing_files)(count, &number(count))
-    }
-
-    pub fn files_left(&self, count: usize) -> String {
-        (self.files_left)(count, &number(count))
-    }
-
-    /// The count of files left with about how long they take (ADR 0069): `12 to compress, about
-    /// 20 min`.
-    pub fn files_left_about(&self, count: usize, time: TimeLeft) -> String {
-        format!(
-            "{}, {}",
-            self.files_left(count),
-            (self.about)(time, &time_number(time))
-        )
+        match rounded_percent(smaller_by) {
+            0 => "0%".to_owned(),
+            percent => format!("−{percent}%"),
+        }
     }
 
     /// The tray's tip and the window's title while compressing, with about how long is left when
@@ -274,7 +261,7 @@ impl Text {
     pub fn tray_compressing(&self, done: f32, time: Option<TimeLeft>) -> String {
         let tip = self.tray_tip(TrayState::Processing(done));
         match time {
-            Some(time) => format!("{tip} · {}", (self.time_left)(time, &time_number(time))),
+            Some(time) => format!("{tip} · {}", self.time_left(time)),
             None => tip,
         }
     }
@@ -315,15 +302,7 @@ impl Text {
         .filter(|&(count, _)| count > 0)
         .map(|(count, words)| words(count, &number(count)))
         .collect::<Vec<_>>()
-        .join("  ·  ")
-    }
-
-    pub fn saved_as(&self, name: &str) -> String {
-        (self.saved_as)(name)
-    }
-
-    pub fn replaced_by(&self, name: &str) -> String {
-        (self.replaced_by)(name)
+        .join(" · ")
     }
 
     /// What the tray icon says when the pointer rests on it.
@@ -408,29 +387,24 @@ static ENGLISH: Text = Text {
     no_files_found: "No photos or videos found.",
     add_to_batch: "Add files",
     add_folders_to_batch: "Add folders",
-    new_batch: "New batch",
-    section_attention: "Needs attention",
-    section_saved: "Saved",
+    new_batch: "New list",
     section_other: "Unchanged",
     review_files: "Review files",
+    retry: "Retry",
     retry_files: |n| format!("Retry {n}"),
     view_files: "Show files",
     show_in_folder: "Show in folder",
     cannot_show_in_folder: "Couldn't find this file in its folder.",
     hide_files: "Hide files",
-    pending: "Ready to save",
     to_save: "To save",
-    drag_ring: |count, n| match count {
-        1 => "Drag the ring to share the file".into(),
-        _ => format!("Drag the ring to share {n} files"),
+    drag_out: |pictures| match pictures {
+        0 | 1 => "Drag the picture to share it",
+        _ => "Drag the pictures to share them",
     },
-    output_format: "Output format",
-    automatic_replace: "Automatic replacement on",
     explorer_integration: "File Explorer integration",
     close_default: "Close",
     carry_on: "Resume",
     list_cleared: "List cleared",
-    new_batch_started: "Ready for a new batch",
     undo: "Undo",
     replace: "Replace original",
     save_copy: "Save copy",
@@ -447,37 +421,31 @@ static ENGLISH: Text = Text {
     paused: "Paused",
     low_battery: "Low battery · waiting",
     stop_all: "Stop all",
+    pause: "Pause",
+    resume: "Resume",
     saving: "Saving",
     not_compressed: "Not compressed",
     already_compressed: "Size unchanged",
     cancelled: "Cancelled",
     replaced: "Replaced",
     copy_saved: "Copy saved",
-    replaced_the_original: "Replaced the original",
     choose_files: "Choose files",
     choose_folders: "Choose folders",
     media_filter: "Videos and images",
     all_files_filter: "All files",
-    smaller: |percent| format!("{percent}% smaller"),
+    counter: |done, files| format!("{done} of {files}"),
+    files: |count, written| match count {
+        1 => "1 file".to_owned(),
+        _ => format!("{written} files"),
+    },
     in_all: |change, percent| format!("In all: {change}, {percent}% smaller"),
     copies_size: |amount| format!("{amount} in copies"),
     space_freed: |amount| format!("{amount} freed"),
-    compressing_files: |count, written| match count {
-        1 => "Compressing 1 file".to_owned(),
-        _ => format!("Compressing {written} files"),
-    },
-    files_left: |count, written| match count {
-        0 => "No files left".to_owned(),
-        1 => "1 to compress".to_owned(),
-        _ => format!("{written} to compress"),
-    },
     unfinished: |count, written| match count {
         1 => "1 unfinished file".to_owned(),
         _ => format!("{written} unfinished files"),
     },
     ready: |_, written| format!("{written} to save"),
-    saved_as: |name| format!("Saved as {name}"),
-    replaced_by: |name| format!("Replaced by {name}"),
     open_gracil: "Open Gracil",
     exit: "Exit",
     exit_question: "Exit Gracil?",
@@ -496,7 +464,7 @@ static ENGLISH: Text = Text {
     always_choices: ["Replace", "Ask", "Save copy"],
     nothing_to_shrink: "Sizes stayed the same",
     nothing_compressed: "Nothing was compressed",
-    interrupted: "Batch stopped",
+    interrupted: "List stopped",
     review_needed: "Some files need review",
     done: "Done",
     always_tip: "Choose how to save the next files you add",
@@ -530,10 +498,6 @@ static ENGLISH: Text = Text {
     time_left: |time, written| match time {
         TimeLeft::Minutes(_) => format!("about {written} min left"),
         TimeLeft::Hours(_) => format!("about {written} h left"),
-    },
-    about: |time, written| match time {
-        TimeLeft::Minutes(_) => format!("about {written} min"),
-        TimeLeft::Hours(_) => format!("about {written} h"),
     },
     exit_explanation: |[stopping, waiting, unchosen],
                        [stopping_written, written, unchosen_written],
@@ -603,29 +567,24 @@ static SPANISH: Text = Text {
     no_files_found: "No encontré fotos ni videos.",
     add_to_batch: "Añadir archivos",
     add_folders_to_batch: "Añadir carpetas",
-    new_batch: "Nuevo lote",
-    section_attention: "Por revisar",
-    section_saved: "Guardados",
+    new_batch: "Lista nueva",
     section_other: "Sin cambios",
     review_files: "Revisar archivos",
+    retry: "Reintentar",
     retry_files: |n| format!("Reintentar {n}"),
     view_files: "Mostrar archivos",
     show_in_folder: "Mostrar en carpeta",
     cannot_show_in_folder: "No se pudo mostrar el archivo. Puede que se haya movido.",
     hide_files: "Ocultar archivos",
-    pending: "Listo para guardar",
     to_save: "Por guardar",
-    drag_ring: |count, n| match count {
-        1 => "Arrastra el aro para compartir el archivo".into(),
-        _ => format!("Arrastra el aro para compartir {n} archivos"),
+    drag_out: |pictures| match pictures {
+        0 | 1 => "Arrastra la foto para compartirla",
+        _ => "Arrastra las fotos para compartirlas",
     },
-    output_format: "Formato de salida",
-    automatic_replace: "Reemplazo automático activado",
     explorer_integration: "Integración con el Explorador",
     close_default: "Cerrar",
     carry_on: "Retomar",
     list_cleared: "Lista vaciada",
-    new_batch_started: "Listo para otro lote",
     undo: "Deshacer",
     replace: "Reemplazar original",
     save_copy: "Guardar copia",
@@ -642,26 +601,26 @@ static SPANISH: Text = Text {
     paused: "En pausa",
     low_battery: "Batería baja · en espera",
     stop_all: "Detener todo",
+    pause: "Pausar",
+    resume: "Reanudar",
     saving: "Guardando",
     not_compressed: "Sin comprimir",
     already_compressed: "Tamaño sin cambios",
     cancelled: "Cancelado",
     replaced: "Reemplazado",
     copy_saved: "Copia guardada",
-    replaced_the_original: "Se reemplazó el original",
     choose_files: "Elegir archivos",
     choose_folders: "Elegir carpetas",
     media_filter: "Videos e imágenes",
     all_files_filter: "Todos los archivos",
-    smaller: |percent| format!("{percent}% más pequeño"),
+    counter: |done, files| format!("{done} de {files}"),
+    files: |count, written| match count {
+        1 => "1 archivo".to_owned(),
+        _ => format!("{written} archivos"),
+    },
     in_all: |change, percent| format!("En total: {change}, {percent}% más pequeño"),
     copies_size: |amount| format!("{amount} en copias"),
     space_freed: |amount| format!("{amount} liberados"),
-    files_left: |count, written| match count {
-        0 => "No queda ningún archivo".to_owned(),
-        1 => "1 por comprimir".to_owned(),
-        _ => format!("{written} por comprimir"),
-    },
     unfinished: |count, written| match count {
         1 => "1 archivo sin terminar".to_owned(),
         _ => format!("{written} archivos sin terminar"),
@@ -670,8 +629,6 @@ static SPANISH: Text = Text {
         1 => "1 por guardar".to_owned(),
         _ => format!("{written} por guardar"),
     },
-    saved_as: |name| format!("Guardado como {name}"),
-    replaced_by: |name| format!("Reemplazado por {name}"),
     open_gracil: "Abrir Gracil",
     exit: "Salir",
     exit_question: "¿Salir de Gracil?",
@@ -686,11 +643,11 @@ static SPANISH: Text = Text {
     ],
     explorer_mini_window: "Mostrar miniventana al comprimir desde el Explorador de archivos",
     start_with_windows: "Iniciar con Windows",
-    always: "Nuevos archivos",
+    always: "Archivos nuevos",
     always_choices: ["Reemplazar", "Preguntar", "Guardar copia"],
     nothing_to_shrink: "Los archivos quedaron igual",
     nothing_compressed: "No se comprimió nada",
-    interrupted: "Lote detenido",
+    interrupted: "Lista detenida",
     review_needed: "Hay archivos por revisar",
     done: "Listo",
     always_tip: "Elige cómo guardar los próximos archivos que añadas",
@@ -715,10 +672,6 @@ static SPANISH: Text = Text {
         1 => "1 requiere atención".to_owned(),
         _ => format!("{written} requieren atención"),
     },
-    compressing_files: |count, written| match count {
-        1 => "Comprimiendo 1 archivo".to_owned(),
-        _ => format!("Comprimiendo {written} archivos"),
-    },
     tray_tip: |state| match state {
         TrayState::Idle => "Gracil".to_owned(),
         TrayState::Processing(done) => format!("Gracil · comprimiendo {}", progress(done.into())),
@@ -729,11 +682,6 @@ static SPANISH: Text = Text {
         TimeLeft::Minutes(_) => format!("quedan unos {written} min"),
         TimeLeft::Hours(1) => "queda cerca de 1 h".to_owned(),
         TimeLeft::Hours(_) => format!("quedan unas {written} h"),
-    },
-    about: |time, written| match time {
-        TimeLeft::Minutes(_) => format!("unos {written} min"),
-        TimeLeft::Hours(1) => "cerca de 1 h".to_owned(),
-        TimeLeft::Hours(_) => format!("unas {written} h"),
     },
     exit_explanation: |[stopping, waiting, unchosen],
                        [stopping_written, written, unchosen_written],
@@ -915,7 +863,7 @@ mod tests {
         assert_eq!(en.tray_done(&Finished::default(), false), "Gracil · done");
         assert!(
             es.tray_done(&finished, true)
-                .starts_with("Gracil · Lote detenido · ")
+                .starts_with("Gracil · Lista detenida · ")
         );
     }
 
@@ -958,44 +906,22 @@ mod tests {
             es.tray_compressing(0.5, Some(TimeLeft::Hours(2))),
             "Gracil · comprimiendo 50% · quedan unas 2 h"
         );
-        assert_eq!(
-            en.files_left_about(12, TimeLeft::Minutes(20)),
-            "12 to compress, about 20 min"
-        );
-        assert_eq!(
-            en.files_left_about(1, TimeLeft::Hours(1)),
-            "1 to compress, about 1 h"
-        );
-        assert_eq!(
-            es.files_left_about(12, TimeLeft::Minutes(5)),
-            "12 por comprimir, unos 5 min"
-        );
-        assert_eq!(
-            es.files_left_about(1, TimeLeft::Hours(1)),
-            "1 por comprimir, cerca de 1 h"
-        );
-        assert_eq!(
-            es.files_left_about(1_500, TimeLeft::Hours(3)),
-            "1,500 por comprimir, unas 3 h"
-        );
+        assert_eq!(es.time_left(TimeLeft::Minutes(5)), "quedan unos 5 min");
     }
 
     #[test]
     fn counts_agree_with_their_number() {
         let (en, es) = (Text::get(Language::English), Text::get(Language::Spanish));
-        assert_eq!(en.files_left(0), "No files left");
-        assert_eq!(en.files_left(1), "1 to compress");
-        assert_eq!(en.files_left(3), "3 to compress");
-        assert_eq!(en.compressing_files(24), "Compressing 24 files");
-        assert_eq!(es.compressing_files(1), "Comprimiendo 1 archivo");
+        assert_eq!(en.files(1), "1 file");
+        assert_eq!(en.counter(3, 24), "3 of 24");
+        assert_eq!(es.need_attention(1), "1 requiere atención");
         assert_eq!(es.unfinished(1), "1 archivo sin terminar");
         assert_eq!(en.unfinished(2), "2 unfinished files");
         assert_eq!(es.ready(1), "1 por guardar");
         assert_eq!(es.ready(2), "2 por guardar");
-        assert_eq!(es.files_left(0), "No queda ningún archivo");
         assert_eq!(
-            es.files_left(15_031),
-            "15,031 por comprimir",
+            es.files(15_031),
+            "15,031 archivos",
             "in the number format of Windows"
         );
     }
@@ -1017,10 +943,10 @@ mod tests {
             failed: 0,
         };
         assert_eq!(es.headline(&finished, false), "Listo");
-        assert_eq!(es.headline(&finished, true), "Lote detenido");
+        assert_eq!(es.headline(&finished, true), "Lista detenida");
         assert_eq!(
             es.summary(&finished),
-            "22 archivos guardados  ·  4 sin cambios"
+            "22 archivos guardados · 4 sin cambios"
         );
         let nothing_smaller = Finished {
             already: 1,
@@ -1033,7 +959,7 @@ mod tests {
         );
         assert_eq!(
             en.summary(&nothing_smaller),
-            "1 unchanged  ·  1,204 need attention"
+            "1 unchanged · 1,204 need attention"
         );
         let already = Finished {
             already: 3,
@@ -1046,8 +972,8 @@ mod tests {
     #[test]
     fn percentages_are_whole_numbers() {
         let es = Text::get(Language::Spanish);
-        assert_eq!(es.smaller(0.756), "76% más pequeño");
-        assert_eq!(Text::get(Language::English).smaller(0.004), "0% smaller");
+        assert_eq!(es.shrunk(0.756), "−76%");
+        assert_eq!(Text::get(Language::English).shrunk(0.004), "0%");
     }
 
     #[test]

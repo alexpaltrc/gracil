@@ -11,7 +11,7 @@ mod picture;
 
 use std::io;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, mpsc};
 use std::thread;
 
@@ -29,8 +29,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     MF_STRING, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
     SPI_SETCLIENTAREAANIMATION, SPI_SETHIGHCONTRAST, SetForegroundWindow, SetMenuDefaultItem,
     TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU,
-    WM_ENDSESSION, WM_MOUSEMOVE, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDCLASSEXW,
-    WS_OVERLAPPED,
+    WM_ENDSESSION, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 use crate::wide;
@@ -53,8 +52,6 @@ pub enum TrayState {
 pub enum TrayEvent {
     /// A click on the icon: show or hide the mini-window.
     Toggle,
-    /// The pointer came to the icon for the first time, so a click may follow. Sent once.
-    Pointed,
     /// Open in the icon's menu: show Gracil's window.
     Open,
     /// The menu's Send to setting was clicked, to turn it the other way.
@@ -92,6 +89,7 @@ pub struct TrayMenu {
 }
 
 /// The icon, once it is running. There is one per process.
+#[derive(Clone, Copy)]
 pub struct Tray {
     window: usize,
 }
@@ -146,8 +144,6 @@ struct Current {
 static SHARED: OnceLock<Shared> = OnceLock::new();
 /// The message File Explorer broadcasts when the taskbar is (re)created.
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-/// Whether the pointer has come to the icon yet.
-static POINTED: AtomicBool = AtomicBool::new(false);
 
 impl Tray {
     /// Puts Gracil's icon in the notification area. `on_event` is called, on the icon's own thread,
@@ -369,10 +365,6 @@ unsafe extern "system" fn window_procedure(
             let event = (lparam as u32) & 0xFFFF;
             if event == NIN_SELECT || event == NIN_SELECT | NINF_KEY {
                 notify(TrayEvent::Toggle);
-            } else if event == WM_MOUSEMOVE {
-                if !POINTED.swap(true, Ordering::Relaxed) {
-                    notify(TrayEvent::Pointed);
-                }
             } else if event == WM_CONTEXTMENU {
                 let x = i32::from((wparam & 0xFFFF) as u16 as i16);
                 let y = i32::from(((wparam >> 16) & 0xFFFF) as u16 as i16);

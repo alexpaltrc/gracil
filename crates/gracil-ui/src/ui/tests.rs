@@ -1,0 +1,431 @@
+//! Both windows drawn off the screen with the real letters and the real renderer: what must
+//! always hold of them, and pictures of every moment to look at.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use gpui::{
+    AnyWindowHandle, AppContext as _, Entity, Pixels, Size, TestAppContext,
+    TestBackgroundExecutorExt as _, px, size,
+};
+use gracil_core::job::JobEvent;
+
+use gracil_core::queue::JobId;
+
+use super::picture::Pictures;
+use super::theme::{Palette, Theme};
+use super::{MainWindow, MiniWindow, controls};
+use crate::app::Gracil;
+use crate::settings::Settings;
+use crate::text::{Language, Text};
+use crate::work::{Choice, Failure, Outcome, Sizes};
+
+const MAIN: Size<Pixels> = size(px(440.0), px(480.0));
+const MINI: Size<Pixels> = size(px(326.0), px(116.0));
+const FRAME: Duration = Duration::from_millis(8);
+
+const NAMES: [&str; 8] = [
+    "Atardecer en la playa.jpg",
+    "Vacaciones de verano con toda la familia en San Miguel de Allende y Guanajuato (última \
+     noche, versión completa) 2026.mov",
+    "Cumpleaños de Sofía.mp4",
+    "Montañas.jpg",
+    "Captura de pantalla.png",
+    "Entrevista.mp4",
+    "Retrato.jpg",
+    "Concierto.mkv",
+];
+
+/// A window with a Gracil of its own, apart from Windows and from any file.
+struct Stand {
+    cx: TestAppContext,
+    window: AnyWindowHandle,
+    gracil: Entity<Gracil>,
+}
+
+impl Stand {
+    fn new(mini: bool, palette: Palette, scale: f32, always: Option<Choice>) -> Self {
+        let cx = TestAppContext::builder()
+            .with_text_system(gpui_platform::current_text_system())
+            .with_renderer_factory(gpui_platform::current_headless_renderer)
+            .build();
+        let gracil = cx.update(|cx| {
+            cx.set_global(Theme::new(palette, false));
+            cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
+            controls::bind_keys(cx);
+            let settings = Settings {
+                always,
+                ..Settings::default()
+            };
+            cx.new(|_| Gracil::new(Text::get(Language::Spanish), settings))
+        });
+        let shown = gracil.clone();
+        let window: AnyWindowHandle = if mini {
+            cx.open_headless_window(MINI, |window, cx| {
+                cx.new(|cx| MiniWindow::new(shown, window, cx))
+            })
+            .unwrap()
+            .into()
+        } else {
+            cx.open_headless_window(MAIN, |window, cx| {
+                cx.new(|cx| MainWindow::new(shown, window, cx))
+            })
+            .unwrap()
+            .into()
+        };
+        cx.platform()
+            .window(window)
+            .unwrap()
+            .simulate_scale_factor_change(scale);
+        let mut stand = Self { cx, window, gracil };
+        stand.settle();
+        stand
+    }
+
+    fn main() -> Self {
+        Self::new(false, Palette::new(true, None), 1.0, Some(Choice::SaveCopy))
+    }
+
+    fn change<T>(&mut self, change: impl FnOnce(&mut Gracil) -> T) -> T {
+        let mut done = None;
+        self.gracil.update(&mut self.cx, |gracil, cx| {
+            gracil.act(cx, |gracil, _| done = Some(change(gracil)));
+            cx.notify();
+        });
+        done.unwrap()
+    }
+
+    fn see<T>(&mut self, see: impl FnOnce(&Gracil) -> T) -> T {
+        self.gracil.read_with(&self.cx, |gracil, _| see(gracil))
+    }
+
+    fn add(&mut self, files: usize) -> Vec<JobId> {
+        let ids = self.change(|gracil| {
+            let name = |at: usize| match NAMES.get(at) {
+                Some(name) => (*name).to_owned(),
+                None => format!("Foto {at}.jpg"),
+            };
+            let from = gracil.queue.len();
+            gracil
+                .queue
+                .add((from..from + files).map(|at| PathBuf::from(r"C:\Fotos").join(name(at))));
+            gracil.queue.jobs()[from..]
+                .iter()
+                .map(|job| job.id)
+                .collect::<Vec<_>>()
+        });
+        for (at, id) in ids.iter().take(24).enumerate() {
+            let picture = sample(at);
+            self.cx.update(|cx| Pictures::put(*id, picture, cx));
+        }
+        ids
+    }
+
+    fn compress(&mut self, id: JobId, fraction: f64) {
+        self.change(|gracil| {
+            for event in [JobEvent::Start, JobEvent::Ready, JobEvent::BeginCompressing] {
+                gracil.queue.apply(id, event).unwrap();
+            }
+            gracil.queue.set_fraction(id, Some(fraction));
+        });
+    }
+
+    fn finish(&mut self, id: JobId, outcome: Outcome) {
+        self.change(|gracil| {
+            let failed = matches!(outcome, Outcome::Failed(_));
+            let _ = gracil.queue.apply(id, JobEvent::BeginFinalizing);
+            let end = if failed {
+                JobEvent::Fail
+            } else {
+                JobEvent::Complete
+            };
+            gracil.queue.apply(id, end).unwrap();
+            gracil.outcomes.insert(id, outcome);
+        });
+    }
+
+    fn frame(&mut self) {
+        self.cx.executor().advance_clock(FRAME);
+        self.cx.run_until_parked_with_frame();
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..160 {
+            self.frame();
+        }
+    }
+
+    fn draws(&mut self) -> usize {
+        self.cx.platform().window(self.window).unwrap().draw_count()
+    }
+
+    fn picture(&mut self) -> image::RgbaImage {
+        let shot = self.cx.capture_screenshot(self.window).unwrap();
+        let size = shot.size();
+        image::RgbaImage::from_raw_bgra(size.width.into(), size.height.into(), shot.into_bytes())
+            .unwrap()
+    }
+
+    fn press(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(self.window, keys);
+    }
+}
+
+impl Drop for Stand {
+    fn drop(&mut self) {
+        self.cx.quit();
+        self.cx.run_until_parked();
+    }
+}
+
+/// The pictures in the folder `GRACIL_PICTURES`, or plain colors.
+fn sample(at: usize) -> gracil_windows::Picture {
+    if let Ok(folder) = std::env::var("GRACIL_PICTURES")
+        && let Ok(picture) = image::open(PathBuf::from(folder).join(format!("{at}.png")))
+    {
+        let picture = picture.into_rgba8();
+        let (width, height) = picture.dimensions();
+        let mut bgra = picture.into_raw();
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        return gracil_windows::Picture {
+            width,
+            height,
+            bgra,
+        };
+    }
+    let color = [
+        90 + 13 * (at as u8 % 9),
+        120,
+        210 - 17 * (at as u8 % 9),
+        255,
+    ];
+    gracil_windows::Picture {
+        width: 192,
+        height: 128,
+        bgra: color.repeat(192 * 128),
+    }
+}
+
+const SIZES: Sizes = Sizes {
+    original: 128 << 20,
+    compressed: 47 << 20,
+};
+
+fn copied() -> Outcome {
+    Outcome::Placed {
+        choice: Choice::SaveCopy,
+        path: PathBuf::from(r"C:\Fotos\Gracil-Foto.jpg"),
+        sizes: SIZES,
+    }
+}
+
+fn ready() -> Outcome {
+    Outcome::ready_for_test(PathBuf::from("x.tmp"), OsString::from("mp4"), SIZES)
+}
+
+#[test]
+fn nothing_is_drawn_at_rest() {
+    let mut stand = Stand::main();
+    let still = |stand: &mut Stand, when: &str| {
+        stand.settle();
+        let before = stand.draws();
+        stand.settle();
+        assert_eq!(stand.draws(), before, "drew while {when}");
+    };
+    still(&mut stand, "empty");
+    let ids = stand.add(3);
+    stand.compress(ids[0], 0.4);
+    still(&mut stand, "compressing with no news");
+    stand.change(|gracil| gracil.show_list(None));
+    still(&mut stand, "showing the list");
+    for id in ids {
+        if stand.see(|gracil| gracil.queue.get(id).unwrap().fraction.is_none()) {
+            stand.compress(id, 0.9);
+        }
+        stand.finish(id, copied());
+    }
+    still(&mut stand, "finished");
+}
+
+#[test]
+fn space_resumes_and_escape_closes_the_list() {
+    let mut stand = Stand::main();
+    let ids = stand.add(2);
+    stand.compress(ids[0], 0.4);
+    stand.settle();
+    stand.change(|gracil| gracil.paused = true);
+    stand.settle();
+    stand.press("space");
+    assert!(!stand.see(|gracil| gracil.paused));
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    stand.press("escape");
+    assert!(!stand.see(|gracil| gracil.list_open));
+}
+
+#[test]
+fn every_control_is_reached_with_the_keyboard() {
+    let mut stand = Stand::main();
+    // From the start: files, folders, and how to save.
+    stand.press("tab tab tab enter");
+    stand.settle();
+    stand.press("left");
+    assert_eq!(stand.see(Gracil::always), None, "one to the left: ask");
+    stand.press("left");
+    assert_eq!(stand.see(Gracil::always), Some(Choice::Replace));
+}
+
+#[test]
+fn thousands_of_files_draw_as_fast_as_a_few() {
+    let mut stand = Stand::main();
+    let ids = stand.add(5_000);
+    stand.compress(ids[0], 0.5);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    let asked = std::time::Instant::now();
+    for step in 0..30 {
+        stand.change(|gracil| {
+            gracil
+                .queue
+                .set_fraction(ids[0], Some(0.5 + f64::from(step) / 100.0))
+        });
+        stand.frame();
+    }
+    // Far more than it takes even unoptimized, and far less than drawing every row would.
+    assert!(
+        asked.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        asked.elapsed()
+    );
+}
+
+/// `GRACIL_CAPTURES=<folder>` saves every moment, in every theme and at every scale.
+#[test]
+#[ignore = "saves pictures to look at"]
+fn captures() {
+    let folder = PathBuf::from(std::env::var("GRACIL_CAPTURES").unwrap());
+    let contrast = Palette::contrasting(gracil_windows::Contrast {
+        background: [0x20, 0x20, 0x20],
+        text: [0xFF, 0xFF, 0xFF],
+        highlight: [0x8E, 0xE3, 0xF0],
+        highlight_text: [0x26, 0x3B, 0x50],
+        disabled: [0xA6, 0xA6, 0xA6],
+    });
+    let themes = [
+        ("claro", Palette::new(false, None)),
+        ("oscuro", Palette::new(true, None)),
+        ("contraste", contrast),
+    ];
+    let only = std::env::var("GRACIL_ONLY").unwrap_or_default();
+    for (theme, palette) in themes {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            // The other scales are about sharpness, which one theme of each kind shows.
+            if theme == "contraste" && scale != 1.0 {
+                continue;
+            }
+            for (moment, prepare) in MOMENTS {
+                let name = format!("{theme}-{}-{moment}", (scale * 100.0) as u32);
+                if !name.contains(&only) {
+                    continue;
+                }
+                let mini = moment.starts_with("mini");
+                let always = (!moment.contains("elegir")).then_some(Choice::SaveCopy);
+                let mut stand = Stand::new(mini, palette, scale, always);
+                prepare(&mut stand);
+                stand.settle();
+                stand
+                    .picture()
+                    .save(folder.join(format!("{name}.png")))
+                    .unwrap();
+            }
+        }
+    }
+}
+
+type Moment = (&'static str, fn(&mut Stand));
+
+const MOMENTS: [Moment; 11] = [
+    ("1-vacia", |_| {}),
+    ("2-comprimiendo", |stand| working(stand, 8, 3)),
+    ("3-lista", |stand| {
+        working(stand, 5_000, 4);
+        stand.change(|gracil| gracil.show_list(None));
+    }),
+    ("4-pausa-larga", |stand| {
+        let ids = stand.add(4);
+        stand.compress(ids[1], 0.6);
+        stand.compress(ids[0], 0.1);
+        stand.finish(ids[0], Outcome::Failed(Failure::InUse));
+        stand.change(|gracil| gracil.paused = true);
+    }),
+    ("5-elegir", |stand| {
+        let ids = stand.add(1);
+        stand.compress(ids[0], 0.9);
+        stand.finish(ids[0], ready());
+    }),
+    ("6-final", |stand| finished(stand, 8, false)),
+    ("7-final-con-error", |stand| {
+        finished(stand, 6, true);
+        stand.change(|gracil| gracil.show_list(None));
+    }),
+    ("8-final-uno", |stand| finished(stand, 1, false)),
+    ("mini-1-comprimiendo", |stand| working(stand, 4, 1)),
+    ("mini-2-elegir", |stand| {
+        let ids = stand.add(1);
+        stand.compress(ids[0], 0.9);
+        stand.finish(ids[0], ready());
+    }),
+    ("mini-3-final", |stand| finished(stand, 3, false)),
+];
+
+fn working(stand: &mut Stand, files: usize, done: usize) {
+    let ids = stand.add(files);
+    for id in &ids[..done] {
+        stand.compress(*id, 0.9);
+        stand.finish(*id, copied());
+    }
+    stand.compress(ids[done], 0.55);
+}
+
+fn finished(stand: &mut Stand, files: usize, amiss: bool) {
+    working(stand, files, files - 1);
+    let last = stand.see(|gracil| gracil.queue.jobs().last().unwrap().id);
+    let outcome = if amiss {
+        Outcome::Failed(Failure::Unreadable)
+    } else {
+        copied()
+    };
+    stand.finish(last, outcome);
+}
+
+/// Files done one after another faster than they can be seen: the place in the middle is never
+/// left empty, and it never shows a file for less than an instant.
+#[test]
+fn the_middle_is_never_empty() {
+    let mut stand = Stand::main();
+    let ids = stand.add(8);
+    stand.compress(ids[0], 0.2);
+    stand.settle();
+    let middle = |stand: &mut Stand| {
+        let window = stand.window.downcast::<MainWindow>().unwrap();
+        window
+            .read_with(&stand.cx, |window, _| window.middle_is_taken())
+            .unwrap()
+    };
+    for pair in ids.windows(2) {
+        stand.finish(pair[0], copied());
+        stand.compress(pair[1], 0.3);
+        for frame in 0..23 {
+            stand.frame();
+            assert!(middle(&mut stand), "empty {frame} frames after a file");
+        }
+    }
+    stand.finish(ids[7], copied());
+    for frame in 0..200 {
+        stand.frame();
+        assert!(middle(&mut stand), "empty {frame} frames after the last");
+    }
+}

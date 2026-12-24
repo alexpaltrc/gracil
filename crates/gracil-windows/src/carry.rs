@@ -1,8 +1,10 @@
 //! Carrying files out of a window the way File Explorer does (ADR 0083): Windows leads the drag,
 //! with its own picture of the files, and whatever they are let go on receives a copy.
 
+use std::cell::Cell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::ptr;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::IDataObject;
@@ -13,11 +15,15 @@ use windows::Win32::UI::Shell::{
     SHOpenFolderAndSelectItems, SHParseDisplayName,
 };
 use windows::core::HSTRING;
-use windows_sys::Win32::Foundation::POINT;
+use windows_sys::Win32::Foundation::{HWND as Handle, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetCursorPos, GetSystemMetrics, SM_SWAPBUTTON, WindowFromPoint,
+    CreateWindowExW, DefWindowProcW, GA_ROOT, GetAncestor, GetCursorPos, GetSystemMetrics,
+    HWND_MESSAGE, PostMessageW, RegisterClassW, SM_SWAPBUTTON, WM_APP, WNDCLASSW, WindowFromPoint,
 };
+
+use crate::wide;
 
 /// Where carried files were let go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,11 +50,107 @@ pub fn show_in_folder(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Lets the user carry `paths` out of `window` (its handle, as Iced's `window::raw_id` gives it)
-/// while the primary mouse button is held, and returns once they are let go. Copying is the only
-/// thing offered, so the files themselves always stay where they are. Call it on the window's own
-/// thread, as the press that started it is handled.
-pub fn carry_out(window: u64, paths: &[PathBuf]) -> io::Result<Carried> {
+/// Lets the user carry `paths` out of `window` (its handle) while the primary mouse button is
+/// held, and tells `done` how it ended once they are let go. Copying is the only thing offered,
+/// so the files themselves always stay where they are. Call it on the window's own thread.
+///
+/// Returns at once. Windows leads the carrying from a loop of its own, which must not start in
+/// the middle of the app's work, so it starts from a message to a hidden window instead.
+pub fn carry_out(
+    window: u64,
+    paths: Vec<PathBuf>,
+    done: impl FnOnce(io::Result<Carried>) + 'static,
+) -> io::Result<()> {
+    let porter = porter()?;
+    let errand: Box<Errand> = Box::new(Errand {
+        window,
+        paths,
+        done: Box::new(done),
+    });
+    let errand = Box::into_raw(errand);
+    // SAFETY: the window is this thread's own and takes the errand back when the message comes.
+    #[allow(unsafe_code)]
+    if unsafe { PostMessageW(porter, SET_OUT, 0, errand as isize) } == 0 {
+        let error = io::Error::last_os_error();
+        // SAFETY: the message was refused, so nothing else will take the errand back.
+        #[allow(unsafe_code)]
+        drop(unsafe { Box::from_raw(errand) });
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Files to carry, handed to the hidden window.
+struct Errand {
+    window: u64,
+    paths: Vec<PathBuf>,
+    done: Box<dyn FnOnce(io::Result<Carried>)>,
+}
+
+const SET_OUT: u32 = WM_APP + 1;
+
+/// The hidden window that carrying starts from, made on this thread the first time.
+fn porter() -> io::Result<Handle> {
+    thread_local!(static PORTER: Cell<Handle> = const { Cell::new(ptr::null_mut()) });
+    let made = PORTER.get();
+    if !made.is_null() {
+        return Ok(made);
+    }
+    let class = wide("Gracil.Carry");
+    // SAFETY: a null name asks for the running executable's module, loaded for the whole process.
+    #[allow(unsafe_code)]
+    let instance = unsafe { GetModuleHandleW(ptr::null()) };
+    let description = WNDCLASSW {
+        lpfnWndProc: Some(on_message),
+        hInstance: instance,
+        lpszClassName: class.as_ptr(),
+        ..WNDCLASSW::default()
+    };
+    // SAFETY: the description is complete and its strings outlive both calls. A window made for
+    // messages alone is never shown.
+    #[allow(unsafe_code)]
+    let window = unsafe {
+        RegisterClassW(&description);
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            ptr::null_mut(),
+            instance,
+            ptr::null(),
+        )
+    };
+    if window.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    PORTER.set(window);
+    Ok(window)
+}
+
+#[allow(unsafe_code)]
+unsafe extern "system" fn on_message(
+    window: Handle,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message != SET_OUT {
+        // SAFETY: passes on exactly what Windows gave.
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
+    // SAFETY: only `carry_out` sends this message, with an errand given up for this.
+    let errand = unsafe { Box::from_raw(lparam as *mut Errand) };
+    (errand.done)(carry_now(errand.window, &errand.paths));
+    0
+}
+
+fn carry_now(window: u64, paths: &[PathBuf]) -> io::Result<Carried> {
     if paths.is_empty() || !primary_button_held() {
         return Ok(Carried::Cancelled);
     }

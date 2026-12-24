@@ -19,17 +19,21 @@ embed-resource.workspace = true
 [dependencies]
 gracil-core.workspace = true
 gracil-windows.workspace = true
-iced.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
 log.workspace = true
+raw-window-handle.workspace = true
 rfd.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
-# Not used in code: it picks the parts of Iced's WGPU that are built in (ADR 0066).
-wgpu.workspace = true
 
 [dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }
 gracil-core = { workspace = true, features = ["test-support"] }
+image.workspace = true
 
 [features]
 # Gracil Dev (ADR 0082).

@@ -10,6 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
+use futures::SinkExt;
+use futures::channel::mpsc::{self, Receiver, Sender};
+use futures::executor::block_on;
 use gracil_core::compress::{self, CompressError, Compressed, Engine, PreparedVideo};
 use gracil_core::encode::JobControl;
 use gracil_core::images::{self, ImageError, PreparedImage};
@@ -18,10 +21,6 @@ use gracil_core::media::{self, Kind};
 use gracil_core::output::{replace_original, save_as_new};
 use gracil_core::plan::output_extension;
 use gracil_core::toolchain;
-use iced::Task;
-use iced::futures::SinkExt;
-use iced::futures::channel::mpsc::{self, Sender};
-use iced::futures::executor::block_on;
 use tracing::{error, info, warn};
 
 use crate::hints;
@@ -140,6 +139,11 @@ impl Snapshot {
     }
 }
 
+/// Whether a cloud drive keeps the file at `path` only online.
+pub fn is_online_only(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|metadata| online_only(&metadata))
+}
+
 /// Whether a cloud drive keeps the file only online, downloading it when it is read.
 fn online_only(metadata: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -182,6 +186,22 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    #[cfg(test)]
+    pub fn ready_for_test(temp: PathBuf, extension: OsString, sizes: Sizes) -> Self {
+        Self::Ready {
+            temp,
+            extension,
+            sizes,
+            original: Snapshot {
+                len: sizes.original,
+                modified: None,
+                online_only: false,
+            },
+            placing: false,
+            problem: None,
+        }
+    }
+
     /// A problem the user can address and try again from the same path.
     pub fn can_retry(&self) -> bool {
         matches!(
@@ -207,6 +227,15 @@ impl Outcome {
             Self::Failed(_) => true,
             Self::Placed { .. } | Self::Cancelled => false,
         }
+    }
+
+    /// Something went wrong. A file that can't get smaller is no fault: it simply stays.
+    pub fn is_fault(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed(failure)
+                if !matches!(failure, Failure::NotSmaller | Failure::AsSmallAsItGets)
+        )
     }
 
     /// Compressed, and waiting for the user to choose replace or copy.
@@ -331,7 +360,7 @@ impl Prepared {
 
 /// Finds FFmpeg and detects the hardware, and reads back the levels the last videos needed
 /// (ADR 0070).
-pub fn start_engine() -> Task<Option<Arc<Engine>>> {
+pub fn start_engine() -> Receiver<Option<Arc<Engine>>> {
     on_thread(
         || None,
         |mut sender: Sender<Option<Arc<Engine>>>| {
@@ -412,7 +441,7 @@ pub enum Found {
 
 /// Looks through `paths` away from the window, which a slow folder (on a network or cloud drive)
 /// would otherwise freeze, handing over each folder's files as soon as they are known.
-pub fn gather(paths: Vec<PathBuf>, only: Option<Kind>) -> Task<Found> {
+pub fn gather(paths: Vec<PathBuf>, only: Option<Kind>) -> Receiver<Found> {
     on_thread(
         || Found::Done { found_files: false },
         move |mut sender: Sender<Found>| {
@@ -434,7 +463,7 @@ pub fn gather(paths: Vec<PathBuf>, only: Option<Kind>) -> Task<Found> {
 /// First it makes sure the folder takes new files, once per folder, so nothing is compressed only
 /// to find it can't be saved; and a file kept only online needs room to be downloaded as well as
 /// room for its result (ADR 0064).
-pub fn prepare_file(engine: Arc<Engine>, source: PathBuf, control: JobControl) -> Task<Report> {
+pub fn prepare_file(engine: Arc<Engine>, source: PathBuf, control: JobControl) -> Receiver<Report> {
     on_thread(report_failure, move |mut sender: Sender<Report>| {
         // Said first, so the window says why getting it ready waits on the connection.
         if Snapshot::of(&source).is_some_and(|original| original.online_only) {
@@ -567,7 +596,7 @@ pub fn compress_file(
     source: PathBuf,
     prepared: Prepared,
     control: JobControl,
-) -> Task<Report> {
+) -> Receiver<Report> {
     on_thread(report_failure, move |mut sender: Sender<Report>| {
         let mut progress = sender.clone();
         let mut on_update = |update: gracil_core::compress::Update| {
@@ -800,7 +829,7 @@ pub fn place(
     extension: OsString,
     original: Snapshot,
     choice: Choice,
-) -> Task<Result<PathBuf, Failure>> {
+) -> Receiver<Result<PathBuf, Failure>> {
     let (mut sender, receiver) = mpsc::channel(1);
     let drive = drive_of(&source);
     let errand = Box::new(move || {
@@ -814,10 +843,10 @@ pub fn place(
         let _ = block_on(sender.send(placed));
     });
     match placer_for(drive).run(errand) {
-        Ok(()) => Task::stream(receiver),
+        Ok(()) => receiver,
         Err(_) => {
             error!("could not start putting results in place");
-            Task::done(Err(Failure::CouldNotPlace))
+            only(Err(Failure::CouldNotPlace))
         }
     }
 }
@@ -1002,13 +1031,13 @@ impl Errands {
     }
 }
 
-/// Runs `work` on its own thread; whatever it sends becomes the task's output. If the thread
+/// Runs `work` on its own thread; whatever it sends arrives in the order it was sent. If the thread
 /// can't start, or `work` stops unexpectedly, `fallback` is sent instead, so nothing is left
 /// waiting forever (ADR 0064).
 fn on_thread<T: Send + 'static>(
     fallback: fn() -> T,
     work: impl FnOnce(Sender<T>) + Send + 'static,
-) -> Task<T> {
+) -> Receiver<T> {
     let (sender, receiver) = mpsc::channel(1);
     let mut last_word = sender.clone();
     let started = thread::Builder::new()
@@ -1020,12 +1049,19 @@ fn on_thread<T: Send + 'static>(
             }
         });
     match started {
-        Ok(_) => Task::stream(receiver),
+        Ok(_) => receiver,
         Err(error) => {
             error!(%error, "could not start background work");
-            Task::done(fallback())
+            only(fallback())
         }
     }
+}
+
+/// `news` as the only thing to arrive.
+fn only<T>(news: T) -> Receiver<T> {
+    let (mut sender, receiver) = mpsc::channel(1);
+    let _ = sender.try_send(news);
+    receiver
 }
 
 #[cfg(test)]

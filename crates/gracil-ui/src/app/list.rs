@@ -58,14 +58,14 @@ pub(super) async fn choose_folders(text: &'static Text) -> Vec<PathBuf> {
 
 impl Gracil {
     /// Retries only failed files that can be fixed at the same path, with their original choices.
-    pub(super) fn retry_attention(&mut self) -> Task<Message> {
-        if self.finished().is_none() || self.drawer_section != DrawerSection::Attention {
-            return Task::none();
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        if self.finished().is_none() {
+            return;
         }
         let mut copies = Vec::new();
         let mut replacements = Vec::new();
         let mut ask = Vec::new();
-        for &id in &self.drawer_results.retry {
+        for &id in &self.results.retry {
             let Some(job) = self.queue.get(id) else {
                 continue;
             };
@@ -75,81 +75,66 @@ impl Gracil {
                 None => ask.push(job.path.clone()),
             }
         }
-        Task::batch([
-            self.look_through(copies, None, Some(Choice::SaveCopy)),
-            self.look_through(replacements, None, Some(Choice::Replace)),
-            self.look_through(ask, None, None),
-        ])
+        self.look_through(copies, None, Some(Choice::SaveCopy), cx);
+        self.look_through(replacements, None, Some(Choice::Replace), cx);
+        self.look_through(ask, None, None, cx);
     }
 
     /// Adds what was asked for, and shows the window when the request wants it. Each new file
     /// keeps the choice from this request or the current preference.
-    pub(super) fn on_request(&mut self, mut request: Request) -> Task<Message> {
+    pub(super) fn on_request(&mut self, mut request: Request, cx: &mut Context<Self>) {
         // File Explorer leaves the choice to **Always** (ADR 0058).
         if request.from_explorer && request.choice.is_none() {
             request.choice = self.settings.always;
         }
         self.requested = true;
         self.resident |= request.at_startup;
-        let show = if request.shows_window() {
-            self.show_main()
-        } else if request.choice.is_some() && self.settings.explorer_mini_window {
+        if request.shows_window() {
+            self.show_main(cx);
+        } else if request.choice.is_some()
+            && self.settings.explorer_mini_window
+            && !self.main_in_view(cx)
+        {
             // The mini-window shows background work when the main window is out of sight.
-            match self.main {
-                None => self.open_mini(true),
-                Some(id) => window::is_minimized(id).map(move |minimized| {
-                    Message::MainMinimizedForMini(id, minimized == Some(true))
-                }),
-            }
-        } else {
-            Task::none()
-        };
-        // Files to compress: what the computer can do is found out at once, alongside looking
-        // through them, and a Gracil resting in the tray makes its mini-window now (ADR 0066).
-        let mut early = Vec::new();
-        if !request.paths.is_empty() {
-            early.push(self.start_engine());
-            if self.tray.is_some() && self.mini.is_none() && self.resident {
-                early.push(self.make_mini());
-            }
+            self.open_mini(true, cx);
         }
-        let gather = self.look_through(
-            request.paths,
-            request.only,
-            request.choice.or(self.settings.always),
-        );
-        Task::batch([show, gather].into_iter().chain(early))
+        // Files to compress: what the computer can do is found out at once, alongside looking
+        // through them (ADR 0066).
+        if !request.paths.is_empty() {
+            self.start_engine(cx);
+        }
+        let choice = request.choice.or(self.settings.always);
+        self.look_through(request.paths, request.only, choice, cx);
     }
 
     /// Adds the files left unfinished last time, each with the choice File Explorer made for it.
     /// Whether they are still there is checked away from the window, as for File Explorer's
     /// files, since there can be thousands of them.
-    pub(super) fn continue_unfinished(&mut self) -> Task<Message> {
+    pub fn continue_unfinished(&mut self, cx: &mut Context<Self>) {
         let offered = std::mem::take(&mut self.offered);
-        let mut tasks = Vec::new();
         for choice in [None, Some(Choice::Replace), Some(Choice::SaveCopy)] {
             let paths: Vec<PathBuf> = offered
                 .iter()
                 .filter(|file| file.choice == choice)
                 .map(|file| file.path.clone())
                 .collect();
-            tasks.push(self.look_through(paths, None, choice));
+            self.look_through(paths, None, choice, cx);
         }
-        Task::batch(tasks)
     }
 
     /// Looks through files and folders away from the window, which a slow drive would otherwise
     /// freeze, however they came: dropped, chosen, from File Explorer or left unfinished. A folder
     /// brings in the videos and images inside it (ADR 0055), and files join the list folder by
     /// folder (ADR 0035, 0037), each with `choice` if File Explorer made one.
-    pub(super) fn look_through(
+    pub fn look_through(
         &mut self,
         paths: Vec<PathBuf>,
         only: Option<Kind>,
         choice: Option<Choice>,
-    ) -> Task<Message> {
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
-            return Task::none();
+            return;
         }
         self.no_files_found = None;
         self.gathering += 1;
@@ -158,7 +143,9 @@ impl Gracil {
         let look = self.looks_started;
         // Kept while the look goes on: if Gracil closes first, it is carried on with next time.
         self.looks.insert(look, (paths.clone(), choice));
-        work::gather(paths, only).map(move |found| Message::Found(stops, look, choice, found))
+        Self::follow(work::gather(paths, only), cx, move |this, found, cx| {
+            this.act(cx, |this, cx| this.on_found(stops, look, choice, found, cx));
+        });
     }
 
     pub(super) fn on_found(
@@ -167,7 +154,8 @@ impl Gracil {
         look: u64,
         choice: Option<Choice>,
         found: work::Found,
-    ) -> Task<Message> {
+        cx: &mut Context<Self>,
+    ) {
         if matches!(found, work::Found::Done { .. }) {
             self.looks.remove(&look);
         }
@@ -181,7 +169,7 @@ impl Gracil {
                 ),
                 work::Found::Done { .. } => self.abandoned = self.abandoned.saturating_sub(1),
             }
-            return Task::none();
+            return;
         }
         let files = match found {
             work::Found::Files(files) => files,
@@ -194,22 +182,25 @@ impl Gracil {
                     && !self.queue.is_empty()
                     && let Some(empty_look) = self.no_files_found
                 {
-                    return after(EMPTY_SCAN_FOR, Message::EmptyScanGone(empty_look));
+                    Self::after(EMPTY_SCAN_FOR, cx, move |this, _| {
+                        if this.no_files_found == Some(empty_look) {
+                            this.no_files_found = None;
+                        }
+                    });
                 }
-                return Task::none();
+                return;
             }
         };
         let (paths, bytes): (Vec<PathBuf>, Vec<u64>) = files.into_iter().unzip();
-        let added = self.add(paths.clone(), choice);
+        self.add(paths.clone(), choice, cx);
         self.weigh(&paths, &bytes);
-        added
     }
 
     /// Adds files to the list, once [`Self::look_through`] found them. A file the list is done
     /// with (put in place, failed, cancelled) leaves it first, so the list never stops a file from
     /// being compressed again (spec §29). One still waiting, running or waiting for a choice stays
     /// as it is.
-    pub(super) fn add(&mut self, paths: Vec<PathBuf>, choice: Option<Choice>) -> Task<Message> {
+    fn add(&mut self, paths: Vec<PathBuf>, choice: Option<Choice>, cx: &mut Context<Self>) {
         let done_with: HashSet<JobId> = paths
             .iter()
             .filter_map(|path| self.queue.find(path))
@@ -248,25 +239,24 @@ impl Gracil {
         }
         if added > 0 && matches!(self.engine, EngineState::Unavailable) {
             self.engine = EngineState::Starting;
-            return work::start_engine().map(Message::EngineStarted);
-        }
-        if added > 0 {
+            self.find_engine(cx);
+        } else if added > 0 {
             // The first files: what the computer can do is found out now, if nothing asked yet.
-            return Task::batch([self.start_engine(), self.schedule()]);
+            self.start_engine(cx);
         }
-        self.schedule()
+        self.schedule(cx);
     }
 
-    pub(super) fn choose(&mut self, id: JobId, choice: Choice) -> Task<Message> {
+    pub fn choose(&mut self, id: JobId, choice: Choice, cx: &mut Context<Self>) {
         if !self
             .outcomes
             .get(&id)
             .is_some_and(|outcome| outcome.can_choose(choice))
         {
-            return Task::none();
+            return;
         }
         let Some(source) = self.queue.get(id).map(|job| job.path.clone()) else {
-            return Task::none();
+            return;
         };
         let Some(Outcome::Ready {
             temp,
@@ -277,15 +267,17 @@ impl Gracil {
             ..
         }) = self.outcomes.get_mut(&id)
         else {
-            return Task::none();
+            return;
         };
         *placing = true;
         *problem = None;
-        work::place(temp.clone(), source, extension.clone(), *original, choice)
-            .map(move |placed| Message::Placed(id, choice, placed))
+        let placed = work::place(temp.clone(), source, extension.clone(), *original, choice);
+        Self::follow(placed, cx, move |this, placed, cx| {
+            this.act(cx, |this, _| this.placed(id, choice, placed));
+        });
     }
 
-    pub(super) fn placed(&mut self, id: JobId, choice: Choice, placed: Result<PathBuf, Failure>) {
+    fn placed(&mut self, id: JobId, choice: Choice, placed: Result<PathBuf, Failure>) {
         let Some(outcome) = self.outcomes.get_mut(&id) else {
             return;
         };
@@ -329,7 +321,10 @@ impl Gracil {
 
     /// Takes a video off the list. A result nobody chose for is deleted, away from the window;
     /// the original stays.
-    pub(super) fn remove(&mut self, id: JobId) {
+    pub fn remove(&mut self, id: JobId) {
+        if self.folder_problem == Some(id) {
+            self.folder_problem = None;
+        }
         if let Some(taken) = self.take(id) {
             taken.let_go();
         }
@@ -351,9 +346,6 @@ impl Gracil {
     /// All Gracil knows of `job`, just taken off the list.
     fn taken(&mut self, job: Job) -> Taken {
         let id = job.id;
-        if self.selected == Some(id) {
-            self.selected = None;
-        }
         if self.last_placed == Some(id) {
             self.last_placed = None;
         }
@@ -367,7 +359,7 @@ impl Gracil {
 
     /// Clear: everything not being worked on leaves the list, and for a few seconds Undo puts it
     /// back. Results nobody chose for are deleted only once Undo is gone.
-    pub(super) fn clear(&mut self, new_batch: bool) -> Task<Message> {
+    pub fn clear(&mut self, new_batch: bool, cx: &mut Context<Self>) {
         self.no_files_found = None;
         self.folder_problem = None;
         self.let_go_cleared();
@@ -383,27 +375,26 @@ impl Gracil {
         let taken: Vec<Taken> = removed.into_iter().map(|job| self.taken(job)).collect();
         if self.queue.is_empty() {
             // The empty window has no list to fold away.
-            self.drawer_open = false;
-            self.drawer_progress = 0.0;
-            self.drawer_frame = None;
+            self.list_open = false;
         }
-        self.drawer_scroll = DrawerScroll::default();
         if taken.is_empty() {
-            return Task::none();
+            return;
         }
         self.clears += 1;
         self.cleared_for_new_batch = new_batch;
         self.cleared = Some(taken);
-        Task::batch([
-            after(UNDO_FOR, Message::UndoGone(self.clears)),
-            crate::focus::restart(crate::focus::Scope::Main),
-        ])
+        let clears = self.clears;
+        Self::after(UNDO_FOR, cx, move |this, _| {
+            if clears == this.clears {
+                this.let_go_cleared();
+            }
+        });
     }
 
     /// Undo: what Clear took off the list comes back where it was.
-    pub(super) fn undo_clear(&mut self) -> Task<Message> {
+    pub fn undo_clear(&mut self, cx: &mut Context<Self>) {
         let Some(taken) = self.cleared.take() else {
-            return Task::none();
+            return;
         };
         let jobs = taken.iter().map(|taken| taken.job.clone()).collect();
         let restored: HashSet<JobId> = self.queue.restore(jobs).into_iter().collect();
@@ -424,10 +415,7 @@ impl Gracil {
                 self.prepared.insert(id, prepared);
             }
         }
-        Task::batch([
-            self.schedule(),
-            crate::focus::restart(crate::focus::Scope::Main),
-        ])
+        self.schedule(cx);
     }
 
     /// Undo is gone: what Clear took off the list is let go for good.
@@ -451,9 +439,9 @@ impl Gracil {
 
     /// Keeps background problems in the tray even if the mini-window loses focus.
     pub(super) fn note_problem(&mut self, id: JobId) {
-        if self.main.is_none() {
+        if !self.windows.main_is_open() {
             self.unseen_problem = Some(id);
-            if self.mini_shown {
+            if self.mini_is_open() {
                 self.problem_in_mini = Some(id);
             }
         }

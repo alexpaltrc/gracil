@@ -1,16 +1,14 @@
-//! News from outside Iced (the command line, the pipe, the tray, the computer's warmth) reaching
+//! News from outside the window (the command line, the pipe, the tray, the computer's warmth) reaching
 //! the app as messages.
 //!
-//! Those arrive on threads of their own. They drop what they have into one channel, and a single
-//! subscription hands it to the app in order.
+//! Those arrive on threads of their own. They drop what they have into one channel, and the app
+//! takes it from there in order.
 
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gracil_windows::TrayEvent;
-use iced::Subscription;
-use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
-use iced::futures::stream::{self, BoxStream, StreamExt};
 
 use crate::pace::Breath;
 use crate::request::Request;
@@ -60,20 +58,11 @@ pub fn send(news: Outside) {
     let _ = CHANNEL.0.unbounded_send(news);
 }
 
-/// Everything sent, as it arrives.
-pub fn subscription() -> Subscription<Outside> {
-    Subscription::run(receive)
-}
-
-fn receive() -> BoxStream<'static, Outside> {
-    let taken = CHANNEL
+/// Everything sent, as it arrives. There is one app, so only the first call gets it.
+pub fn news() -> Option<UnboundedReceiver<Outside>> {
+    CHANNEL
         .1
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
-    match taken {
-        Some(receiver) => receiver.boxed(),
-        // The subscription runs once; this is never reached in practice.
-        None => stream::empty().boxed(),
-    }
+        .take()
 }

@@ -1,27 +1,16 @@
-//! Making a new window appear already painted, never white (spec §2.3's calm, §51).
-//!
-//! A window shows the moment Windows is told to show it, before its first picture is ready, and
-//! until then Windows fills it with white: Iced's windows have no background of their own. Hiding
-//! it some other way doesn't help, because Windows throws away what a hidden window draws. So a
-//! new window is shown far outside every screen, where it draws its first pictures for real, and
-//! is moved into view once they are there.
+//! Where the main window was left, putting it back there, and showing a window without taking the
+//! focus.
 
 use std::io;
 
 use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
-use windows_sys::Win32::Graphics::Dwm::DwmFlush;
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowRect, IsIconic, IsZoomed, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowPos,
+    GetWindowRect, IsIconic, IsZoomed, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetWindowPos, ShowWindow,
 };
-
-/// Moves `window`, given as Iced's `window::raw_id` gives it, far outside every screen, keeping
-/// its size.
-pub fn park(window: u64) -> io::Result<()> {
-    move_to(window, PARKED, PARKED)
-}
 
 /// Reads a normal main window's position in physical screen pixels.
 pub fn main_position(window: u64) -> io::Result<Option<(i32, i32)>> {
@@ -32,8 +21,7 @@ pub fn main_position(window: u64) -> io::Result<Option<(i32, i32)>> {
         return Ok(None);
     }
     let bounds = window_rect(hwnd)?;
-    let point = (bounds.left, bounds.top);
-    Ok((point != (PARKED, PARKED)).then_some(point))
+    Ok(Some((bounds.left, bounds.top)))
 }
 
 fn window_rect(hwnd: HWND) -> io::Result<RECT> {
@@ -47,18 +35,13 @@ fn window_rect(hwnd: HWND) -> io::Result<RECT> {
     Ok(rect)
 }
 
-/// Waits until Windows has put on screen every frame windows have handed it so far: then a new
-/// window's first frame is there, and it can come into view without a white flash. Returns at
-/// once with an error where Windows can't be waited for that way.
-pub fn wait_for_screen() -> io::Result<()> {
-    // SAFETY: takes no arguments; it only waits for the desktop's next composition.
+/// Shows `window` above the others without taking the focus from the one in use.
+pub fn show_quietly(window: u64) {
+    // SAFETY: ShowWindow only shows the window; an invalid handle makes it do nothing.
     #[allow(unsafe_code)]
-    let result = unsafe { DwmFlush() };
-    if result < 0 {
-        Err(io::Error::from_raw_os_error(result))
-    } else {
-        Ok(())
-    }
+    unsafe {
+        ShowWindow(window as HWND, SW_SHOWNOACTIVATE)
+    };
 }
 
 /// Restores the main window onto the nearest available desktop work area.
@@ -99,9 +82,6 @@ fn position_in(
     let (x, y) = saved.unwrap_or((left + (max_x - left) / 2, top + (max_y - top) / 2));
     (x.clamp(left, max_x), y.clamp(top, max_y))
 }
-
-/// Far enough from any screen arrangement, but not the -32000 Windows uses for minimized windows.
-const PARKED: i32 = -20000;
 
 fn move_to(window: u64, x: i32, y: i32) -> io::Result<()> {
     let hwnd = window as usize as *mut core::ffi::c_void;

@@ -9,10 +9,9 @@ impl Gracil {
     /// [`pace::Room`] allows, each read ahead of its turn. Nothing new starts while paused,
     /// while resting a moment because the computer runs warm, once Gracil is exiting, or while a
     /// laptop's battery is low (ADR 0063).
-    pub(super) fn schedule(&mut self) -> Task<Message> {
-        let tasks = self.start_what_fits();
+    pub(super) fn schedule(&mut self, cx: &mut Context<Self>) {
+        self.start_what_fits(cx);
         self.tell_pace();
-        tasks
     }
 
     /// Tells [`pace`] what Gracil is doing, so the computer is read only as much as that needs,
@@ -60,24 +59,23 @@ impl Gracil {
         }
     }
 
-    fn start_what_fits(&mut self) -> Task<Message> {
+    fn start_what_fits(&mut self, cx: &mut Context<Self>) {
         // With the battery low, the files under way finish and nothing new starts (ADR 0063).
         if self.exiting || self.held || self.breath.battery != pace::Battery::Fine {
-            return Task::none();
+            return;
         }
         let EngineState::Ready(engine) = &self.engine else {
-            return Task::none();
+            return;
         };
         let engine = engine.clone();
         let compressing = JobState::is_compressing;
         let getting_ready = JobState::is_getting_ready;
-        let mut tasks = Vec::new();
 
         // Videos.
         if self.queue.count(Kind::Video, compressing) == 0
             && let Some(id) = self.queue.next_prepared(Kind::Video).map(|job| job.id)
         {
-            tasks.push(self.start_compressing(&engine, id));
+            self.start_compressing(&engine, id, cx);
         }
         // The next video gets ready beside one compressing only with memory to spare (ADR 0063),
         // read once the compression has taken what it needs, and again every few seconds while
@@ -96,7 +94,7 @@ impl Gracil {
             if room_beside
                 && let Some(id) = self.queue.start_preparing(Kind::Video).map(|job| job.id)
             {
-                tasks.push(self.start_preparing(&engine, id));
+                self.start_preparing(&engine, id, cx);
             } else if video_compressing
                 && self
                     .queue
@@ -104,7 +102,10 @@ impl Gracil {
                     > 0
                 && !std::mem::replace(&mut self.room_asked, true)
             {
-                tasks.push(after(pace::ROOM_AGAIN_EVERY, Message::RoomAgain));
+                Self::after(pace::ROOM_AGAIN_EVERY, cx, |this, cx| {
+                    this.room_asked = false;
+                    this.schedule(cx);
+                });
             }
         }
 
@@ -127,7 +128,7 @@ impl Gracil {
                 break;
             }
             memory = memory.saturating_sub(need);
-            tasks.push(self.start_compressing(&engine, id));
+            self.start_compressing(&engine, id, cx);
             images += 1;
         }
         // Reading is mostly waiting on a network or cloud drive, so a few more are read ahead,
@@ -143,27 +144,28 @@ impl Gracil {
             let Some(id) = self.queue.start_preparing(Kind::Image).map(|job| job.id) else {
                 break;
             };
-            tasks.push(self.start_preparing(&engine, id));
+            self.start_preparing(&engine, id, cx);
         }
-        Task::batch(tasks)
     }
 
     /// Starts getting a file ready; it was just marked as getting ready in the list.
-    pub(super) fn start_preparing(&mut self, engine: &Arc<Engine>, id: JobId) -> Task<Message> {
+    fn start_preparing(&mut self, engine: &Arc<Engine>, id: JobId, cx: &mut Context<Self>) {
         let Some(path) = self.queue.get(id).map(|job| job.path.clone()) else {
-            return Task::none();
+            return;
         };
         let control = JobControl::default();
         self.running.insert(id, control.clone());
-        work::prepare_file(engine.clone(), path, control)
-            .map(move |report| Message::Job(id, report))
+        let reports = work::prepare_file(engine.clone(), path, control);
+        Self::follow(reports, cx, move |this, report, cx| {
+            this.on_report(id, report, cx)
+        });
     }
 
     /// Starts compressing a file that was got ready.
-    pub(super) fn start_compressing(&mut self, engine: &Arc<Engine>, id: JobId) -> Task<Message> {
+    fn start_compressing(&mut self, engine: &Arc<Engine>, id: JobId, cx: &mut Context<Self>) {
         let path = self.queue.get(id).map(|job| job.path.clone());
         let (Some(path), Some(prepared)) = (path, self.prepared.remove(&id)) else {
-            return Task::none();
+            return;
         };
         self.transition(id, JobEvent::BeginCompressing);
         if self
@@ -175,96 +177,103 @@ impl Gracil {
         }
         let control = JobControl::default();
         self.running.insert(id, control.clone());
-        work::compress_file(engine.clone(), path, prepared, control)
-            .map(move |report| Message::Job(id, report))
+        let reports = work::compress_file(engine.clone(), path, prepared, control);
+        Self::follow(reports, cx, move |this, report, cx| {
+            this.on_report(id, report, cx)
+        });
     }
 
-    pub(super) fn on_report(&mut self, id: JobId, report: Report) -> Task<Message> {
-        if !self.running.contains_key(&id) {
+    /// Takes what the work on a file says. How far it is changes nothing the counts depend on,
+    /// and is by far what comes most often, so those aren't worked out again for it.
+    fn on_report(&mut self, id: JobId, report: Report, cx: &mut Context<Self>) {
+        match report {
+            Report::Progress(fraction) => {
+                if self.running.contains_key(&id) {
+                    self.queue.set_fraction(id, fraction);
+                }
+                self.settle(cx);
+            }
+            Report::Downloading(downloading) => {
+                if downloading && self.running.contains_key(&id) {
+                    self.downloading.insert(id);
+                } else {
+                    self.downloading.remove(&id);
+                }
+                self.settle(cx);
+            }
+            Report::Prepared(prepared) => {
+                self.act(cx, |this, cx| this.on_prepared(id, prepared, cx));
+            }
+            Report::Done(outcome) => self.act(cx, |this, cx| this.on_done(id, outcome, cx)),
+        }
+    }
+
+    /// A file is ready to be compressed; it waits its turn.
+    fn on_prepared(&mut self, id: JobId, prepared: work::Prepared, cx: &mut Context<Self>) {
+        // Stopped meanwhile (ADR 0044): it is let go.
+        if self.running.remove(&id).is_none() {
+            return;
+        }
+        // A video that got ready may have taught a new level: kept now, not on a timer.
+        if self
+            .queue
+            .get(id)
+            .is_some_and(|job| job.kind == Kind::Video)
+        {
+            hints::keep_soon();
+        }
+        self.transition(id, JobEvent::Ready);
+        self.prepared.insert(id, prepared);
+        self.schedule(cx);
+    }
+
+    /// Work on a file is over, however it went.
+    fn on_done(&mut self, id: JobId, outcome: Outcome, cx: &mut Context<Self>) {
+        if self.running.remove(&id).is_none() {
             // Stopped already (ADR 0044): a result made meanwhile is deleted, away from the
             // window, since it may be on a slow drive.
-            if let Report::Done(Outcome::Ready { temp, original, .. }) = report {
+            if let Outcome::Ready { temp, original, .. } = outcome {
                 let source = self.queue.get(id).map(|job| job.path.clone());
                 work::discard_later(temp, source, Some(original));
             }
-            return Task::none();
+            return;
         }
-        match report {
-            Report::Progress(fraction) => {
-                self.queue.set_fraction(id, fraction);
-                Task::none()
-            }
-            // Followed in `handle`, before it gets here.
-            Report::Downloading(_) => Task::none(),
-            Report::Prepared(prepared) => {
-                // A video that got ready may have taught a new level: kept now, not on a timer.
-                if self
-                    .queue
-                    .get(id)
-                    .is_some_and(|job| job.kind == Kind::Video)
-                {
-                    crate::hints::keep_soon();
-                }
-                self.running.remove(&id);
-                self.transition(id, JobEvent::Ready);
-                self.prepared.insert(id, prepared);
-                self.schedule()
-            }
-            Report::Done(outcome) => {
-                let events: &[JobEvent] = match outcome {
-                    Outcome::Ready { .. } | Outcome::Placed { .. } => &[
-                        // It may have finished just as it was paused.
-                        JobEvent::Resume,
-                        JobEvent::BeginCompressing,
-                        JobEvent::BeginFinalizing,
-                        JobEvent::Complete,
-                    ],
-                    Outcome::Failed(_) => &[JobEvent::Fail],
-                    Outcome::Cancelled => &[JobEvent::Cancel],
-                };
-                for &event in events {
-                    // Events that already happened (e.g. compressing had begun) are skipped.
-                    let _ = self.queue.apply(id, event);
-                }
-                // A result that isn't smaller is no fault; the original simply stays.
-                let fault = matches!(
-                    outcome,
-                    Outcome::Failed(failure)
-                        if !matches!(failure, Failure::NotSmaller | Failure::AsSmallAsItGets)
-                );
-                if fault {
-                    self.note_problem(id);
-                }
-                self.outcomes.insert(id, outcome);
-                self.running.remove(&id);
-                self.prepared.remove(&id);
-                // This job keeps the saving choice it received when it entered the list.
-                let intent = self.intents.get(&id).copied();
-                let place = match intent {
-                    Some(choice) => self.choose(id, choice),
-                    None => Task::none(),
-                };
-                Task::batch([place, self.schedule()])
-            }
+        let events: &[JobEvent] = match outcome {
+            Outcome::Ready { .. } | Outcome::Placed { .. } => &[
+                // It may have finished just as it was paused.
+                JobEvent::Resume,
+                JobEvent::BeginCompressing,
+                JobEvent::BeginFinalizing,
+                JobEvent::Complete,
+            ],
+            Outcome::Failed(_) => &[JobEvent::Fail],
+            Outcome::Cancelled => &[JobEvent::Cancel],
+        };
+        for &event in events {
+            // Events that already happened (e.g. compressing had begun) are skipped.
+            let _ = self.queue.apply(id, event);
         }
+        if outcome.is_fault() {
+            self.note_problem(id);
+        }
+        self.outcomes.insert(id, outcome);
+        self.prepared.remove(&id);
+        // This job keeps the saving choice it received when it entered the list.
+        if let Some(&choice) = self.intents.get(&id) {
+            self.choose(id, choice, cx);
+        }
+        self.schedule(cx);
     }
 
     /// Pauses or resumes at the person's request (spec §47, §77.3). Pausing with nothing being
     /// worked on does nothing.
-    pub(super) fn pause(&mut self, paused: bool) {
+    pub fn pause(&mut self, paused: bool, cx: &mut Context<Self>) {
         if self.paused == paused || (paused && self.running.is_empty()) {
             return;
         }
         self.paused = paused;
         self.hold();
-    }
-
-    /// Rests a moment or works on, as the computer runs warm (ADR 0045). Resting is never shown:
-    /// the work only goes a little slower.
-    pub(super) fn breathe(&mut self, breath: Breath) -> Task<Message> {
-        self.breath = breath;
-        self.hold();
-        self.schedule()
+        self.schedule(cx);
     }
 
     /// Freezes or thaws every file being worked on, all together, while paused or resting a
@@ -295,7 +304,7 @@ impl Gracil {
         }
     }
 
-    pub(super) fn transition(&mut self, id: JobId, event: JobEvent) {
+    fn transition(&mut self, id: JobId, event: JobEvent) {
         if let Err(error) = self.queue.apply(id, event) {
             warn!(%error, "ignored job transition");
         }
@@ -304,7 +313,8 @@ impl Gracil {
     /// Stop (ADR 0044): the whole list stops at once. Every file not finished leaves the list
     /// and is offered to carry on with later, with the choice made for it. Work under way is told
     /// to stop, and whatever it still reports is let go. A result being put in place finishes.
-    pub(super) fn stop(&mut self) {
+    pub fn stop(&mut self) {
+        self.stopped_in_round = true;
         self.stops += 1;
         self.abandoned += std::mem::take(&mut self.gathering);
         for control in self.running.values() {
@@ -329,9 +339,6 @@ impl Gracil {
                 path: job.path,
                 choice,
             });
-        }
-        if self.selected.is_some_and(|id| self.queue.get(id).is_none()) {
-            self.selected = None;
         }
         self.paused = false;
         self.hold();

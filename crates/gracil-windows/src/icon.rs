@@ -44,7 +44,7 @@ pub fn set_icon_theme(light: bool) {
 }
 
 /// Gives the window Gracil's icon at the sizes its current scale needs. Call it again when the
-/// window's scale changes. `window` is the window's handle, as Iced's `window::raw_id` gives it.
+/// window's scale changes.
 pub fn set_window_icon(window: u64) -> io::Result<()> {
     let hwnd = window as usize as *mut core::ffi::c_void;
     // SAFETY: GetDpiForWindow only reads; an invalid handle makes it return 0, handled below.

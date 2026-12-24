@@ -20,35 +20,23 @@ pub struct Finished {
     pub failed: usize,
 }
 
-/// Views of a finished batch. During compression the full queue stays visible.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DrawerSection {
-    Attention,
-    Saved,
-    Other,
-}
-
-impl DrawerSection {
-    pub const ALL: [Self; 3] = [Self::Attention, Self::Saved, Self::Other];
-
-    fn of(outcome: Option<&Outcome>) -> Self {
-        match outcome {
-            Some(Outcome::Placed { .. }) => Self::Saved,
-            Some(outcome) if outcome.needs_attention() => Self::Attention,
-            _ => Self::Other,
-        }
-    }
-
-    fn index(self) -> usize {
-        self as usize
+/// Whether a file of a finished batch is to be looked at first, second or last.
+fn turn(outcome: Option<&Outcome>) -> usize {
+    match outcome {
+        Some(outcome) if outcome.needs_attention() => 0,
+        Some(Outcome::Placed { .. }) => 1,
+        _ => 2,
     }
 }
 
-/// Indexed once per finished batch or removal, not while the list scrolls or animates.
+/// A finished batch in the order it is reviewed: what needs attention, what was saved and what
+/// stayed the same. Worked out once per batch or removal, not while the list moves.
 #[derive(Default)]
-pub(super) struct DrawerResults {
+pub(super) struct Results {
+    /// How many files take each turn, to tell when they change.
     counts: Option<[usize; 3]>,
-    groups: [Vec<JobId>; 3],
+    order: Vec<JobId>,
+    /// The files that failed and can be tried again from the same path.
     pub(super) retry: Vec<JobId>,
 }
 
@@ -57,8 +45,9 @@ pub(super) struct DrawerResults {
 pub struct ListProgress {
     /// The round of work it belongs to, by its first file.
     pub round: JobId,
-    /// Files in the round.
+    /// Files in the round, and how many of them are done.
     pub files: usize,
+    pub done: usize,
     /// Share of the whole round done, `0.0..=1.0`.
     pub fraction: f64,
 }
@@ -108,6 +97,8 @@ pub struct Summary {
 #[derive(Debug, Default)]
 pub struct Outcomes {
     map: HashMap<JobId, Outcome>,
+    /// The files in the order they were done, with some that have left the list since.
+    order: Vec<JobId>,
     touched: Vec<JobId>,
 }
 
@@ -125,9 +116,14 @@ impl Outcomes {
         self.map.get_mut(id)
     }
 
-    pub(super) fn insert(&mut self, id: JobId, outcome: Outcome) {
+    pub(crate) fn insert(&mut self, id: JobId, outcome: Outcome) {
         self.touched.push(id);
-        self.map.insert(id, outcome);
+        if self.map.insert(id, outcome).is_none() {
+            self.order.push(id);
+        }
+        if self.order.len() > 2 * self.map.len() + 1024 {
+            self.order.retain(|id| self.map.contains_key(id));
+        }
     }
 
     pub(super) fn remove(&mut self, id: &JobId) -> Option<Outcome> {
@@ -432,14 +428,11 @@ fn can_remove(job: &Job, outcome: Option<&Outcome>) -> bool {
 }
 
 impl Gracil {
-    pub(super) fn sync_drawer_results(&mut self) -> Task<Message> {
+    /// Orders the files of a batch once it is finished, and again when some leave it.
+    pub(super) fn sync_results(&mut self) {
         let Some(finished) = self.finished() else {
-            if self.drawer_results.counts.is_some() {
-                self.drawer_results = DrawerResults::default();
-                self.drawer_scroll = DrawerScroll::default();
-                return self.drawer_scroll.restore();
-            }
-            return Task::none();
+            self.results = Results::default();
+            return;
         };
         let attention = self.tally.attention.len();
         let counts = [
@@ -447,60 +440,48 @@ impl Gracil {
             finished.compressed,
             self.queue.len() - attention - finished.compressed,
         ];
-        if self.drawer_results.counts == Some(counts) {
-            return Task::none();
+        if self.results.counts == Some(counts) {
+            return;
         }
-        let starting = self.drawer_results.counts.is_none();
-        let mut groups = counts.map(Vec::with_capacity);
-        let mut retry = Vec::new();
-        for job in self.queue.jobs() {
-            let outcome = self.outcomes.get(&job.id);
-            let section = DrawerSection::of(outcome);
-            groups[section.index()].push(job.id);
-            if outcome.is_some_and(Outcome::can_retry) {
-                retry.push(job.id);
-            }
-        }
-        self.drawer_results = DrawerResults {
+        let jobs = self.queue.jobs();
+        let mut order: Vec<JobId> = jobs.iter().map(|job| job.id).collect();
+        // Files taking the same turn stay in the order they came.
+        order.sort_by_key(|id| turn(self.outcomes.get(id)));
+        let retry = jobs
+            .iter()
+            .map(|job| job.id)
+            .filter(|id| self.outcomes.get(id).is_some_and(Outcome::can_retry))
+            .collect();
+        self.results = Results {
             counts: Some(counts),
-            groups,
+            order,
             retry,
         };
-        let show_first_group = starting || counts[self.drawer_section.index()] == 0;
-        if show_first_group {
-            self.drawer_section = DrawerSection::ALL
-                .into_iter()
-                .find(|section| counts[section.index()] > 0)
-                .unwrap_or(DrawerSection::Other);
-        }
-        if self.selected.is_some_and(|id| {
-            self.drawer_rows(self.drawer_section)
-                .is_some_and(|rows| rows.binary_search(&id).is_err())
-        }) {
-            self.selected = None;
-        }
-        if show_first_group {
-            self.drawer_scroll = DrawerScroll::default();
-            self.drawer_scroll.restore()
-        } else {
-            Task::none()
+    }
+
+    /// The file on row `index` of the list: in the order they came while there is work to do,
+    /// in the order to review them once there isn't.
+    pub fn row(&self, index: usize) -> Option<&Job> {
+        match self.results.counts {
+            Some(_) => self.queue.get(*self.results.order.get(index)?),
+            None => self.queue.jobs().get(index),
         }
     }
 
-    pub fn drawer_rows(&self, section: DrawerSection) -> Option<&[JobId]> {
-        self.drawer_results
-            .counts
-            .map(|_| self.drawer_results.groups[section.index()].as_slice())
+    /// The row of the list file `id` is on.
+    pub fn row_of(&self, id: JobId) -> Option<usize> {
+        match self.results.counts {
+            Some(_) => self.results.order.iter().position(|&other| other == id),
+            None => self
+                .queue
+                .jobs()
+                .binary_search_by_key(&id, |job| job.id)
+                .ok(),
+        }
     }
 
     pub fn retry_count(&self) -> usize {
-        self.drawer_results.retry.len()
-    }
-
-    /// Whether `job` is shown with the ring: while it is worked on, and, while paused, while it
-    /// waits, so Resume is always at hand.
-    pub fn shows_dial(&self, job: &Job) -> bool {
-        job.state.is_active() || (self.paused && job.state.is_waiting())
+        self.results.retry.len()
     }
 
     /// Files on the list that haven't started compressing yet, including those already got ready.
@@ -547,6 +528,11 @@ impl Gracil {
 
         let tally = &self.tally;
         let counts = tally.counts;
+        // The one shown stays until it is done, so what is seen is followed to its end.
+        let shown = self
+            .summary
+            .working
+            .filter(|id| tally.active.contains(id) && !tally.choosing.contains(id));
         let busy =
             !self.running.is_empty() || self.gathering > 0 || counts.left > 0 || counts.ready > 0;
         let finished = (!busy
@@ -558,9 +544,11 @@ impl Gracil {
             waiting_for_choice: counts.choosing,
             total: counts.total,
             finished,
-            working: [&tally.video_compressing, &tally.compressing, &tally.active]
-                .into_iter()
-                .find_map(|set| set.first().copied()),
+            working: shown.or_else(|| {
+                [&tally.video_compressing, &tally.compressing, &tally.active]
+                    .into_iter()
+                    .find_map(|set| set.first().copied())
+            }),
             first_waiting_for_choice: tally.choosing.first().copied(),
             next_to_compress,
             last_finished: tally.finished.last().copied(),
@@ -636,6 +624,7 @@ impl Gracil {
         Some(ListProgress {
             round,
             files: summary.round,
+            done: summary.round_done,
             fraction: ((summary.round_done as f64 + partway) / parts as f64).min(1.0),
         })
     }
@@ -645,14 +634,7 @@ impl Gracil {
         self.running.len()
     }
 
-    /// The file shown large: the one the user picked in the list, otherwise [`Self::current`].
-    pub fn focused(&self) -> Option<&Job> {
-        self.selected
-            .and_then(|id| self.queue.get(id))
-            .or_else(|| self.current())
-    }
-
-    /// What Gracil is busy with, shown large unless the user picked another file: the file being
+    /// What Gracil is busy with, shown large: the file being
     /// worked on (see [`Self::working`]); otherwise a result waiting for a choice; otherwise the
     /// next one waiting; otherwise the one just put in place; otherwise the last one done.
     pub fn current(&self) -> Option<&Job> {
@@ -664,7 +646,7 @@ impl Gracil {
             .or_else(|| self.job(summary.last_finished))
     }
 
-    /// Of the files being worked on, the one shown: the video being compressed, which takes
+    /// Of the files being worked on, the one shown, until it is done: the video being compressed, which takes
     /// longest; otherwise the first file being compressed; otherwise the first getting ready.
     pub fn working(&self) -> Option<&Job> {
         self.job(self.summary.working)
@@ -672,14 +654,6 @@ impl Gracil {
 
     pub(super) fn job(&self, id: Option<JobId>) -> Option<&Job> {
         id.and_then(|id| self.queue.get(id))
-    }
-
-    /// The file to offer a way back to while the user looks at another one: only when Gracil is
-    /// working on it or it waits for a choice (spec §32.1).
-    pub fn way_back(&self) -> Option<&Job> {
-        let picked = self.selected?;
-        self.current()
-            .filter(|job| job.id != picked && (job.state.is_active() || self.is_waiting(job.id)))
     }
 
     /// Every file in the list that came out smaller, added together, and how many there are.
@@ -700,18 +674,12 @@ impl Gracil {
         self.job(self.problem_in_mini)
             .or_else(|| self.working())
             .or_else(|| self.job(self.summary.first_waiting_for_choice))
-            .or_else(|| self.focused())
+            .or_else(|| self.current())
     }
 
-    /// Whether the mini-window shows the finished list, once it is done (ADR 0066): unless it
-    /// opened on a file that went wrong, or a file was picked to look at.
-    pub fn mini_shows_done(&self) -> bool {
-        self.problem_in_mini.is_none() && self.selected.is_none()
-    }
-
-    /// What happens to every finished video without asking; `None` asks (ADR 0025).
-    pub fn always(&self) -> Option<Choice> {
-        self.settings.always
+    /// Whether the mini-window opened on a file that went wrong rather than on the work.
+    pub fn mini_shows_problem(&self) -> bool {
+        self.problem_in_mini.is_some()
     }
 
     pub fn pending_for(&self, choice: Choice) -> Arc<BTreeSet<JobId>> {
@@ -719,6 +687,42 @@ impl Gracil {
             Choice::Replace => &self.tally.replaceable,
             Choice::SaveCopy => &self.tally.choosing,
         })
+    }
+
+    /// The next files to be worked on after `after`, up to `most`.
+    pub fn upcoming(&self, after: JobId, most: usize) -> Vec<JobId> {
+        let jobs = self.queue.jobs();
+        let from = jobs.partition_point(|job| job.id <= after);
+        jobs[from..]
+            .iter()
+            .filter(|job| !job.state.is_finished())
+            .map(|job| job.id)
+            .take(most)
+            .collect()
+    }
+
+    /// The next results waiting for a choice after `after`, up to `most`.
+    pub fn also_waiting(&self, after: JobId, most: usize) -> Vec<JobId> {
+        let choosing = self.tally.choosing.iter().copied();
+        choosing.filter(|&id| id != after).take(most).collect()
+    }
+
+    /// The last files done, the latest first, up to `most`: those that came out smaller, if any.
+    pub fn recent(&self, most: usize, except: Option<JobId>) -> Vec<JobId> {
+        let done = || {
+            let done = self.outcomes.order.iter().rev().copied();
+            done.filter(move |&id| Some(id) != except && self.outcomes.map.contains_key(&id))
+        };
+        let smaller: Vec<JobId> = done()
+            .take(64)
+            .filter(|id| self.outcomes.get(id).is_some_and(|it| it.sizes().is_some()))
+            .take(most)
+            .collect();
+        if smaller.is_empty() {
+            done().take(most).collect()
+        } else {
+            smaller
+        }
     }
 
     pub fn show_drag_hint(&self) -> bool {
@@ -744,38 +748,29 @@ impl Gracil {
         self.summary.removable > 0
     }
 
-    /// Opens the list on a file that went wrong, with what happened: the first one, or, pressed
-    /// again, the one after the last shown, round to the first after the last (ADR 0066).
-    pub(super) fn show_problem(&mut self) -> Task<Message> {
-        let jobs = self.queue.jobs();
-        let after = self
+    /// Opens the list on a file that went wrong: the first one, or, pressed again, the one after
+    /// the last shown, round to the first after the last (ADR 0066).
+    pub fn show_problem(&mut self) {
+        let problems = &self.tally.attention;
+        let next = self
             .last_problem
-            .and_then(|last| jobs.binary_search_by_key(&last, |job| job.id).ok())
-            .map_or(0, |index| index + 1);
-        let found = (after..jobs.len())
-            .chain(0..after)
-            .find(|&index| self.is_fault(jobs[index].id));
-        self.selected = found.map(|index| jobs[index].id);
-        self.last_problem = self.selected;
-        self.drawer_open = true;
-        // The list opens on that file, however far down it is.
-        if let Some(rows) = self.drawer_rows(DrawerSection::Attention) {
-            let index = self.selected.and_then(|id| rows.binary_search(&id).ok());
-            self.drawer_section = DrawerSection::Attention;
-            self.drawer_scroll = index.map_or_else(DrawerScroll::default, |index| {
-                self.drawer_scroll.showing(index, &[], true)
-            });
-            return self.drawer_scroll.restore();
-        }
-        match found {
-            Some(index) => {
-                self.drawer_scroll =
-                    self.drawer_scroll
-                        .showing(index, &self.attention_rows(), false);
-                self.drawer_scroll.restore()
-            }
-            None => Task::none(),
-        }
+            .and_then(|last| problems.range(last..).find(|&&id| id > last))
+            .or(problems.first())
+            .copied();
+        self.last_problem = next;
+        self.show_list(next);
+    }
+
+    /// Opens the list on the first result waiting for a choice.
+    pub fn show_pending(&mut self) {
+        self.show_list(self.summary.first_waiting_for_choice);
+    }
+
+    /// Opens the list, on a file if one is given, and otherwise on the one being worked on.
+    pub fn show_list(&mut self, on: Option<JobId>) {
+        self.folder_problem = None;
+        self.list_open = true;
+        self.reveal = on.or(self.summary.working);
     }
 
     /// Whether a file kept only online is being downloaded to be got ready (ADR 0066).
@@ -788,29 +783,9 @@ impl Gracil {
         self.stopped_in_round && (!self.offered.is_empty() || self.abandoned > 0)
     }
 
-    /// Whether Gracil rests while the computer cools down, has just woken up or its battery is
-    /// very low: then nothing in the window breathes, as nothing moves (ADR 0066).
-    pub fn is_resting(&self) -> bool {
-        self.breath.resting || self.breath.battery == pace::Battery::VeryLow
-    }
-
-    /// Row positions for files with inline instructions, in list order.
-    pub fn attention_rows(&self) -> Vec<usize> {
-        let jobs = self.queue.jobs();
-        self.tally
-            .attention
-            .iter()
-            .filter_map(|id| jobs.binary_search_by_key(id, |job| job.id).ok())
-            .collect()
-    }
-
-    /// Whether `id` failed for a reason worth explaining: not merely already small.
-    pub(super) fn is_fault(&self, id: JobId) -> bool {
-        matches!(
-            self.outcomes.get(&id),
-            Some(Outcome::Failed(failure))
-                if !matches!(failure, Failure::NotSmaller | Failure::AsSmallAsItGets)
-        )
+    /// How many files need attention.
+    pub fn attention_count(&self) -> usize {
+        self.tally.attention.len()
     }
 }
 

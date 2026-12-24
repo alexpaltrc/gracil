@@ -1,0 +1,364 @@
+//! The keys Gracil answers (ADR 0055) and its buttons.
+
+use std::rc::Rc;
+
+use gpui::{
+    AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity,
+    IntoElement, KeyBinding, MouseButton, Render, RenderOnce, Role, SharedString, SpringAnimation,
+    SpringConfig, Transformation, Window, accesskit, actions, div, prelude::*, px, radians,
+};
+
+use super::icons::{Icon, icon};
+use super::scene::{Moment, Scene};
+use super::theme::{self, Letters, Palette, faded, mix};
+use crate::app::Gracil;
+
+actions!(
+    gracil,
+    [
+        /// Steps back: from a question, the setting, the list or the mini-window.
+        Back,
+        ChooseFiles,
+        ChooseFolders,
+        /// Adds the files copied in File Explorer.
+        Paste,
+        /// Puts back what Clear just took off the list.
+        Undo,
+        NextControl,
+        PreviousControl,
+    ]
+);
+
+/// Space, which pauses and resumes, is answered by the windows themselves: with a control in
+/// focus it presses that control instead.
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("escape", Back, None),
+        KeyBinding::new("ctrl-o", ChooseFiles, None),
+        KeyBinding::new("ctrl-shift-o", ChooseFolders, None),
+        KeyBinding::new("ctrl-v", Paste, None),
+        KeyBinding::new("ctrl-z", Undo, None),
+        KeyBinding::new("tab", NextControl, None),
+        KeyBinding::new("shift-tab", PreviousControl, None),
+    ]);
+}
+
+type Press = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Tells Gracil what a control asks for.
+pub fn tell(
+    gracil: &Entity<Gracil>,
+    ask: impl Fn(&mut Gracil, &mut Context<Gracil>) + 'static,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let gracil = gracil.clone();
+    let ask = Rc::new(ask);
+    move |_, cx| {
+        let ask = Rc::clone(&ask);
+        gracil.update(cx, |gracil, cx| {
+            gracil.act(cx, |gracil, cx| ask(gracil, cx))
+        });
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Face {
+    /// Filled: the one thing to do next.
+    Main,
+    /// Words alone, until the pointer comes.
+    Quiet,
+    /// A round one with an icon alone.
+    Round,
+}
+
+/// Something to press: with the pointer, with Enter or Space, or from a screen reader.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    /// What it does. Icons alone say it when the pointer rests on them.
+    label: SharedString,
+    face: Face,
+    icon: Option<Icon>,
+    side: f32,
+    /// The words on it, when they are fewer than what it does.
+    words: Option<SharedString>,
+    hint: Option<SharedString>,
+    small: bool,
+    filled: bool,
+    /// It opens something, whether that is open, and how far its arrow has turned over.
+    unfolds: Option<(bool, f32)>,
+    /// Seen only while the pointer is on the group of this name, or with the keyboard.
+    within: Option<SharedString>,
+    press: Press,
+}
+
+impl Button {
+    fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        face: Face,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            face,
+            icon: None,
+            side: 32.0,
+            words: None,
+            hint: None,
+            small: false,
+            filled: face == Face::Main,
+            unfolds: None,
+            within: None,
+            press: Rc::new(press),
+        }
+    }
+
+    pub fn main(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self::new(id, label, Face::Main, press)
+    }
+
+    pub fn quiet(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self::new(id, label, Face::Quiet, press)
+    }
+
+    pub fn round(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        icon: Icon,
+        side: f32,
+        press: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            icon: Some(icon),
+            side,
+            ..Self::new(id, label, Face::Round, press)
+        }
+    }
+
+    /// Filled with the accent.
+    pub fn filled(mut self, filled: bool) -> Self {
+        self.filled = filled;
+        self
+    }
+
+    /// With an arrow after its words, `turned` over as what it opens does.
+    pub fn unfolds(mut self, open: bool, turned: f32) -> Self {
+        self.unfolds = Some((open, turned));
+        self
+    }
+
+    pub fn words(mut self, words: impl Into<SharedString>) -> Self {
+        self.words = Some(words.into());
+        self
+    }
+
+    pub fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
+        self
+    }
+
+    /// In a line of small words.
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+
+    pub fn within(mut self, group: impl Into<SharedString>) -> Self {
+        self.within = Some(group.into());
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const TOUCH: SpringConfig = SpringConfig::new(1600.0, 80.0, 1.0);
+        let palette = theme::palette(window, cx);
+        let touched = window.use_keyed_state((self.id.clone(), "touched"), cx, |_, _| false);
+        let is_touched = *touched.read(cx);
+        let filled = self.filled;
+        let press = Rc::clone(&self.press);
+        let assisted = Rc::clone(&self.press);
+        let hint = self
+            .hint
+            .clone()
+            .or_else(|| (self.face == Face::Round).then(|| self.label.clone()))
+            .filter(|hint| !hint.is_empty());
+        let ring = if filled {
+            palette.on_accent
+        } else {
+            palette.ink
+        };
+        let height = if self.small { 24.0 } else { self.side };
+        let scale = theme::text_scale(cx);
+        let content: AnyElement = match self.icon {
+            Some(shape) => icon(
+                shape,
+                if self.side > 36.0 { 20.0 } else { 16.0 },
+                ink(&palette, filled, is_touched),
+            )
+            .into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .whitespace_nowrap()
+                .child(self.words.clone().unwrap_or_else(|| self.label.clone()))
+                .when_some(self.unfolds, |words, (_, turned)| {
+                    let turn = Transformation::rotate(radians(turned * std::f32::consts::PI));
+                    let color = ink(&palette, filled, is_touched);
+                    words.child(icon(Icon::Down, 12.0, color).with_transformation(turn))
+                })
+                .into_any_element(),
+        };
+        div()
+            .id(self.id.clone())
+            .role(Role::Button)
+            .aria_label(self.label.clone())
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .focus_visible(move |style| style.border_color(ring).opacity(1.0))
+            .text_color(ink(&palette, filled, is_touched))
+            .map(|button| match self.face {
+                Face::Round => button.size(px(self.side)).rounded(px(self.side / 2.0)),
+                _ if self.small => button
+                    .caption()
+                    .h(px(height * scale))
+                    .px(px(6.0))
+                    .rounded(px(4.0)),
+                _ => button
+                    .body()
+                    .h(px(height * scale))
+                    .px(px(if filled { 16.0 } else { 12.0 }))
+                    .rounded(px(5.0)),
+            })
+            .when_some(self.unfolds, |button, (open, _)| button.aria_expanded(open))
+            .when_some(self.within, |button, group| {
+                button
+                    .opacity(0.0)
+                    .group_hover(group, |style| style.opacity(1.0))
+            })
+            .when_some(hint, |button, hint| button.tooltip(Hint::of(hint)))
+            .on_hover(move |on, _, cx| {
+                touched.update(cx, |touched, cx| {
+                    *touched = *on;
+                    cx.notify();
+                });
+            })
+            // The pointer presses without moving the keyboard's place.
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                assisted(window, cx);
+            })
+            .child(content)
+            .with_spring(
+                (self.id.clone(), "face"),
+                SpringAnimation::new(TOUCH).to(is_touched),
+                move |button, touch| {
+                    let touch = touch.interpolate_clamped(0.0, 1.0);
+                    let clear = gpui::Rgba {
+                        a: 0.0,
+                        ..palette.touch
+                    };
+                    button.bg(if !filled {
+                        mix(clear, palette.touch, touch)
+                    } else if palette.contrast {
+                        palette.accent
+                    } else {
+                        mix(palette.accent, palette.ground, 0.1 * touch)
+                    })
+                },
+            )
+    }
+}
+
+fn ink(palette: &Palette, filled: bool, touched: bool) -> gpui::Rgba {
+    match (filled, touched) {
+        (true, _) => palette.on_accent,
+        (false, true) => palette.on_touch,
+        (false, false) => palette.ink,
+    }
+}
+
+/// Words that appear when the pointer rests on something.
+pub struct Hint(SharedString);
+
+impl Hint {
+    pub fn of(
+        words: impl Into<SharedString>,
+    ) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+        let words = words.into();
+        move |_, cx| cx.new(|_| Self(words.clone())).into()
+    }
+}
+
+impl Render for Hint {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(window, cx);
+        // Room for the pointer, which would cover the words.
+        div().pt(px(14.0)).child(
+            div()
+                .caption()
+                .max_w(px(300.0))
+                .px(px(8.0))
+                .py(px(6.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(faded(
+                    palette.edge,
+                    if palette.contrast { 1.0 } else { 0.35 },
+                ))
+                .bg(palette.raised)
+                .text_color(palette.ink)
+                .child(self.0.clone()),
+        )
+    }
+}
+
+/// How the work goes, for screen readers: the picture itself says it to everyone else.
+pub fn progress(scene: &Scene) -> impl IntoElement + use<> {
+    let share = scene.line.filter(|_| scene.moment == Moment::Working);
+    div()
+        .id("progress")
+        .absolute()
+        .size(px(1.0))
+        .when_some(share, |progress, share| {
+            progress
+                .role(Role::ProgressIndicator)
+                .aria_label(scene.name.clone())
+                .aria_min_numeric_value(0.0)
+                .aria_max_numeric_value(100.0)
+                .aria_numeric_value(f64::from((share * 100.0).floor()))
+                .aria_value(format!("{}. {}", scene.big, scene.note))
+        })
+}
+
+/// Words screen readers say by themselves when they change.
+pub fn spoken(news: String) -> impl IntoElement + use<> {
+    div()
+        .id("news")
+        .absolute()
+        .size(px(1.0))
+        .role(Role::Label)
+        .aria_value(news)
+        .a11y_synthetic_children(|builder| {
+            builder.parent_node().set_live(accesskit::Live::Polite);
+        })
+}

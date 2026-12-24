@@ -28,13 +28,13 @@ fn keep_every(files: usize) -> Duration {
 impl Gracil {
     /// Exit (spec §54.1): straight away when nothing is in progress; otherwise the window opens
     /// and says what would stop.
-    pub(super) fn ask_to_exit(&mut self) -> Task<Message> {
+    pub(super) fn ask_to_exit(&mut self, cx: &mut Context<Self>) {
         if self.nothing_to_lose() {
             self.exit_now();
-            return Task::none();
+            return;
         }
         self.confirming_exit = true;
-        self.show_main()
+        self.show_main(cx);
     }
 
     /// Whether leaving now loses nothing: no file is being worked on or waiting its turn, no
@@ -49,7 +49,7 @@ impl Gracil {
 
     /// Stops every file being worked on, leaving their originals as they were, and leaves once
     /// they have tidied up (see `update`). Files still waiting are not started.
-    pub(super) fn exit_now(&mut self) {
+    pub fn exit_now(&mut self) {
         self.remember_main_position();
         self.exiting = true;
         self.confirming_exit = false;
@@ -78,9 +78,6 @@ impl Gracil {
 
     /// Ends Gracil. Results nobody chose for are deleted; their originals stay as they were
     /// (ADR 0009).
-    ///
-    /// The process ends here rather than through `iced::exit`: Iced 0.14's daemon does not return
-    /// from `run` once it has no window, so a Gracil working only in the background would stay.
     pub(super) fn leave(&self) -> ! {
         match &self.leaving_with {
             Some(list) => unfinished::save_now(list),
@@ -126,8 +123,8 @@ impl Gracil {
     pub(super) fn background_work_done(&self) -> bool {
         self.requested
             && !self.resident
-            && !self.window_shown
-            && !self.mini_shown
+            && !self.windows.main_was_shown()
+            && !self.mini_is_open()
             && self.unseen_problem.is_none()
             && self.gathering == 0
             && self.running.is_empty()

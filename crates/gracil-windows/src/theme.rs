@@ -3,6 +3,7 @@
 
 use std::ptr;
 
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     GetSysColor,
@@ -10,6 +11,7 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RegGetValueW,
 };
+use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SystemParametersInfoW,
@@ -78,10 +80,18 @@ fn personalize(name: &str) -> Option<bool> {
     .map(|value| value != 0)
 }
 
-/// The percentage selected under Accessibility → Text size, apart from display scaling.
-pub fn text_scale() -> f32 {
-    let percent = dword(r"Software\Microsoft\Accessibility", "TextScaleFactor").unwrap_or(100);
-    percent.clamp(100, 225) as f32 / 100.0
+/// Whether this Windows can lay Mica, its material tinted by the wallpaper, behind a window: Windows
+/// 11 since its 2022 update.
+pub fn has_mica() -> bool {
+    const FIRST_BUILD: u32 = 22621;
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..OSVERSIONINFOW::default()
+    };
+    // SAFETY: Windows fills the structure given, whose size it is told.
+    #[allow(unsafe_code)]
+    let read = unsafe { RtlGetVersion(&mut version) };
+    read == 0 && version.dwBuildNumber >= FIRST_BUILD
 }
 
 fn dword(key: &str, name: &str) -> Option<u32> {

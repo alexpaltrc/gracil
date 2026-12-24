@@ -5,40 +5,30 @@
 #![windows_subsystem = "windows"]
 
 mod app;
-mod appear;
-mod card;
-mod carry;
 mod data;
-mod dial;
 mod estimate;
 mod explorer;
-mod focus;
 mod hints;
 mod logging;
-mod motion;
 mod numbers;
 mod outside;
 mod pace;
-mod pill;
 mod place;
 mod request;
-mod reveal;
 mod settings;
-mod style;
 mod text;
+mod ui;
 mod unfinished;
-mod view;
 mod work;
 
 use app::Gracil;
+use gpui::{AppContext, Entity, Global, QuitMode};
 use outside::Outside;
 use request::Request;
+use text::{Language, Text};
 use tracing::{info, warn};
 
-fn main() -> iced::Result {
-    // First, while this is the only thread (see `draw_with_direct3d`).
-    gracil_windows::draw_with_direct3d();
-
+fn main() {
     // Started as an administrator to write or remove File Explorer's main menu (ADR 0058): that
     // is all, with no window and no claim on the running Gracil.
     let mut arguments = std::env::args_os().skip(1);
@@ -72,7 +62,7 @@ fn main() -> iced::Result {
             }
         }
         Ok(false) => match gracil_windows::forward(&request.to_arguments()) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return,
             // The running Gracil doesn't answer; do the work here rather than lose it.
             Err(error) => {
                 logging::init();
@@ -108,22 +98,19 @@ fn main() -> iced::Result {
     pace::watch(|breath| outside::send(Outside::Breath(breath)));
     outside::send(Outside::Request(request));
 
-    // Iced reads Windows' list of fonts the first time it draws text, which after a fresh start
-    // of the computer can take most of a second. Read it now, alongside the rest of starting up,
-    // so the first window is ready to draw sooner.
-    std::thread::spawn(|| {
-        let started = std::time::Instant::now();
-        let _ = iced::advanced::graphics::text::font_system();
-        info!(took = ?started.elapsed(), "fonts ready");
-    });
-
-    let result = iced::daemon(Gracil::boot, Gracil::update, view::view)
-        .title(Gracil::title)
-        .theme(Gracil::theme)
-        .scale_factor(|state, _| state.text_scale)
-        .subscription(Gracil::subscription)
-        .default_font(style::FONT)
-        .run();
+    // Gracil lives next to the clock, so it goes on with no window open and only leaves by itself.
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::Explicit)
+        .run(|cx| {
+            ui::start(cx);
+            let text = Text::get(Language::detect());
+            let gracil = cx.new(|cx| Gracil::start(text, cx));
+            cx.set_global(Running(gracil));
+        });
     logging::finish();
-    result
 }
+
+/// Keeps Gracil going while no window is open.
+struct Running(#[expect(dead_code, reason = "held, not read")] Entity<Gracil>);
+
+impl Global for Running {}
