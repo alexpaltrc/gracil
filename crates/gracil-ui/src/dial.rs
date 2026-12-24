@@ -79,10 +79,16 @@ pub enum Face {
     Working(Controls),
     /// A file is done: how much smaller it came out, in a few characters (`−35%`).
     Saved(String),
-    /// The whole list is done: green and a check mark when it went well. When files failed and
-    /// none came out smaller, or files were left unfinished, the ring stays quiet without them,
-    /// so it never looks like a success it wasn't.
-    Done { went_well: bool },
+    /// Compression ended, with a mark for what happened.
+    Done(BatchMark),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatchMark {
+    Saved,
+    Review,
+    Interrupted,
+    Unchanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -229,8 +235,8 @@ impl Dial {
             })),
             controls: f32::from(working.is_some()),
             saved: f32::from(matches!(self.face, Face::Saved(_))),
-            disc: f32::from(self.face == Face::Done { went_well: true }),
-            quiet: f32::from(self.face == Face::Done { went_well: false }),
+            disc: f32::from(self.face == Face::Done(BatchMark::Saved)),
+            quiet: f32::from(matches!(self.face, Face::Done(mark) if mark != BatchMark::Saved)),
         }
     }
 }
@@ -571,6 +577,55 @@ impl Dial {
                     .with_line_join(LineJoin::Round)
                     .with_color(palette.background),
             );
+        }
+        if let Face::Done(mark) = self.face {
+            let stroke = Stroke::default()
+                .with_width(radius * 0.12)
+                .with_line_cap(LineCap::Round);
+            let line = |x: f32, start: f32, end: f32| {
+                Path::line(
+                    Point::new(center.x + x * radius, center.y + start * radius),
+                    Point::new(center.x + x * radius, center.y + end * radius),
+                )
+            };
+            let subtle = tokens.secondary.scale_alpha(state.quiet);
+            match mark {
+                BatchMark::Saved => {}
+                BatchMark::Review => {
+                    let warning = palette.warning.scale_alpha(state.quiet);
+                    frame.stroke(&line(0.0, -0.35, 0.07), stroke.with_color(warning));
+                    frame.fill(
+                        &Path::circle(
+                            Point::new(center.x, center.y + 0.32 * radius),
+                            radius * 0.075,
+                        ),
+                        warning,
+                    );
+                }
+                BatchMark::Interrupted => {
+                    let side = 0.52 * radius;
+                    frame.stroke(
+                        &Path::rounded_rectangle(
+                            Point::new(center.x - side / 2.0, center.y - side / 2.0),
+                            Size::new(side, side),
+                            (0.08 * radius).into(),
+                        ),
+                        stroke.with_color(subtle),
+                    );
+                }
+                BatchMark::Unchanged => {
+                    for offset in [-0.13, 0.13] {
+                        let y = center.y + offset * radius;
+                        frame.stroke(
+                            &Path::line(
+                                Point::new(center.x - 0.28 * radius, y),
+                                Point::new(center.x + 0.28 * radius, y),
+                            ),
+                            stroke.with_color(subtle),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -931,7 +986,11 @@ mod tests {
     fn a_ring_that_is_done_has_nothing_to_press() {
         let bounds = Rectangle::new(Point::ORIGIN, Size::new(SIZE, SIZE));
         let middle = mouse::Cursor::Available(Point::new(SIZE / 2.0, SIZE / 2.0));
-        for face in [Face::Saved("−35%".into()), Face::Done { went_well: true }] {
+        for face in [
+            Face::Saved("−35%".into()),
+            Face::Done(BatchMark::Saved),
+            Face::Done(BatchMark::Review),
+        ] {
             let done = Dial {
                 shows: some_file(),
                 fraction: None,
@@ -976,7 +1035,7 @@ mod tests {
         let done = Dial {
             shows: Shows::Finished,
             fraction: None,
-            face: Face::Done { went_well: true },
+            face: Face::Done(BatchMark::Saved),
         };
         let mut furthest: f32 = 0.0;
         play(&done, &mut state, 3.0, |state| {
@@ -993,7 +1052,7 @@ mod tests {
         let done = Dial {
             shows: Shows::Finished,
             fraction: None,
-            face: Face::Done { went_well: true },
+            face: Face::Done(BatchMark::Saved),
         };
         let mut state = State::default();
         let targets = done.targets(None);

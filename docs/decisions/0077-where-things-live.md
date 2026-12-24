@@ -2,6 +2,7 @@
 
 **Status:** Accepted, built (2026-11-16). Decided by the product owner, who asked for the whole
 project folder to be reviewed: nothing in it without a reason, and nothing in two places.
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** The repository was clean, with a few leftovers of how it grew: three folders deep
 for two icon files that once had drawings beside them, a folder of its own for one ten-line

@@ -2,7 +2,7 @@
 //! with its own picture of the files, and whatever they are let go on receives a copy.
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::IDataObject;
@@ -10,7 +10,7 @@ use windows::Win32::System::Ole::DROPEFFECT_COPY;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
     BHID_DataObject, ILFree, IShellItemArray, SHCreateShellItemArrayFromIDLists, SHDoDragDrop,
-    SHParseDisplayName,
+    SHOpenFolderAndSelectItems, SHParseDisplayName,
 };
 use windows::core::HSTRING;
 use windows_sys::Win32::Foundation::POINT;
@@ -27,6 +27,21 @@ pub enum Carried {
     Cancelled,
     /// On the window they came from, which then hears of them as dropped files to ignore.
     Home,
+}
+
+/// Reads only the list of files copied from Explorer, on an explicit Paste.
+pub fn copied_paths() -> Vec<PathBuf> {
+    clipboard_win::get_clipboard(clipboard_win::formats::FileList).unwrap_or_default()
+}
+
+/// Opens File Explorer with the given file selected.
+pub fn show_in_folder(path: &Path) -> io::Result<()> {
+    let item = Items::of(&[path])?;
+    // SAFETY: the whole item list stays alive through the call. With no array of children,
+    // Windows opens the item's parent and selects the item itself.
+    #[allow(unsafe_code)]
+    unsafe { SHOpenFolderAndSelectItems(item.0[0], None, 0) }?;
+    Ok(())
 }
 
 /// Lets the user carry `paths` out of `window` (its handle, as Iced's `window::raw_id` gives it)
@@ -93,14 +108,20 @@ fn pointer_over(window: u64) -> bool {
 struct Items(Vec<*mut ITEMIDLIST>);
 
 impl Items {
-    fn of(paths: &[PathBuf]) -> io::Result<Self> {
+    fn of(paths: &[impl AsRef<Path>]) -> io::Result<Self> {
         let mut items = Self(Vec::with_capacity(paths.len()));
         for path in paths {
             let mut item = std::ptr::null_mut();
             // SAFETY: the name is a valid string and `item` receives a list this owns from now.
             #[allow(unsafe_code)]
             unsafe {
-                SHParseDisplayName(&HSTRING::from(path.as_os_str()), None, &mut item, 0, None)
+                SHParseDisplayName(
+                    &HSTRING::from(path.as_ref().as_os_str()),
+                    None,
+                    &mut item,
+                    0,
+                    None,
+                )
             }?;
             items.0.push(item);
         }

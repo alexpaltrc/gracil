@@ -51,7 +51,7 @@ and directories that are just as elegant, optimized, organized and functional.
 *Added after the original specification.*
 
 Gracil is always free and private. It never asks for an account and never needs an internet
-connection to work. FFmpeg, which Gracil cannot compress without, comes inside Gracil's zip
+connection to work. FFmpeg, which Gracil cannot compress without, comes with Gracil's installer
 (§20.1), so Gracil never connects to the internet at all (ADR 0050, ADR 0053).
 
 # 2.3 Quiet signals instead of dialogs
@@ -87,7 +87,7 @@ and the user's accent color, followed live (ADR 0031; the earlier Piedra palette
 
 # 4. Supported platform
 
-Target: Windows 11, x86-64 / 64-bit Windows (the zip is `Gracil-X.Y.Z-x64.zip`). Do not build a
+Target: Windows 11, x86-64 / 64-bit Windows (the installer is `Gracil-X.Y.Z-setup.exe`). Do not build a
 32-bit application.
 
 References to Win32 APIs do NOT mean the application is 32-bit. Win32 is the historical name for
@@ -99,7 +99,7 @@ ARM64 is not built; it may be evaluated later but is not required.
 
 Use: Rust, Iced, WGPU as the Iced renderer, FFmpeg, FFprobe, windows-rs for Windows-specific APIs,
 a lightweight native tray implementation where required, and jpegli for JPEG (§77.1). Gracil
-ships as a portable zip published on GitHub (ADR 0050).
+ships as a Windows installer published on GitHub (ADR 0086).
 
 Do not use: Electron, Chromium, WebView, Tauri, Node.js, a local HTTP server, a browser-based
 frontend.
@@ -183,7 +183,7 @@ in `CHANGELOG.md`. The development version always carries the `-dev` suffix (for
 `1.0.1-dev`). When it is released it becomes `1.0.1` with the Git tag `v1.0.1`, and the
 development version moves on to the next one. The rules are in `docs/development/versioning.md`.
 
-The version lives in one place, the workspace's `Cargo.toml`; the portable zip's name follows
+The version lives in one place, the workspace's `Cargo.toml`; the installer's name follows
 it, and a release tag that doesn't match it stops the release (ADR 0079).
 
 # 11. CHANGELOG philosophy
@@ -381,13 +381,14 @@ scheduler policy simple.
 
 # 27. Adding files
 
-Drag-and-drop is mandatory (one or many videos from File Explorer). A normal file picker exists
-as a secondary method. Dragging files sends their paths; do not load contents into memory.
+Files and folders may be dropped, chosen with a picker or pasted with **Ctrl+V** after copying
+them in File Explorer. These actions pass paths; do not load contents into memory.
 
 # 28. Additive drag-and-drop behavior
 
 Newly dropped files are always ADDED to the current set; they never replace existing files. A new
-drag operation is not a new session. The same applies to the file picker.
+drag operation is not a new session. The same applies to pickers and pasted files or folders.
+After **New batch**, Undo is available until it expires or the first new files are added.
 
 # 29. Duplicate paths
 
@@ -411,7 +412,7 @@ The currently active video gets visual priority. The remaining queue stays visua
 │             Vacation.mp4                │
 │        ━━━━━━━━━━━━━━━────  68%         │
 │              Pause                      │
-│        8 videos  ·  View files          │
+│        8 videos  ·  Show files          │
 └─────────────────────────────────────────┘
 ```
 
@@ -422,33 +423,48 @@ Progress is a ring the marble fills clockwise, with pause/play and stop as symbo
 instead of the words in the sketch (ADR 0014, ADR 0038).
 
 *Update (ADR 0069):* the footer's count of files left is followed, once it is known well enough,
-by a coarse estimate of the time left ("12 files left, about 20 min · View files"), also in the
+by a coarse estimate of the time left ("12 files left, about 20 min · Show files"), also in the
 tray's tip and the window's title while compressing. Rounded to about 5, 10, 20, 30 or 45 minutes,
 then whole hours; it never goes up in small steps; hidden while paused, resting, waiting for the
 battery, while folders are being looked through, before three files are done and in the last two
 minutes. Worked out from each kind's bytes and measured pace, not from the count of files.
 
 *Update (ADR 0076):* the ring stays through everything that happens to a file: it fills as the file
-compresses, then holds how much smaller the file came out, then the finished list's check. What it
+compresses, then holds how much smaller the file came out, then marks the batch's outcome. What it
 stands for is on a line above it, and how it goes or what to do next below it. The focus has two
 sizes, the ring in its middle or beside the words, and the window shows the one that fits. The line
-under the focus is always one line, with **View files** and **Add** as buttons of their own on its
-right. The focus and the list are cards, as Windows 11 draws the surfaces content lies on; the
+under the focus has **Show files** and two quiet icons for adding files or folders during work
+and in the open results list. At completion, **Show files** or **Review files** becomes the main
+button below the ring.
+The focus and the list are cards, as Windows 11 draws the surfaces content lies on; the
 focus lights up softly in the accent while files are dragged over the window. What answers a
 choice moves on springs (`motion.rs`).
 
 # 32. Drawer behavior
 
-**View files**, on the line under the focus, opens the file drawer (the list), which lets the user inspect the
-current set of files, remove individual removable items, and quickly clear removable files. The
-drawer is not visually dominant. When closed, the user should mostly forget a queue exists.
+**Show files** opens the file drawer (the list), which lets the user inspect the
+current set of files, remove individual removable items, and quickly clear removable files.
+Each saved result has a **Show in folder** button in its row. It selects the result in File Explorer
+and shows its saved path on hover. Selecting a row shows its full path above the list when there is room.
+The drawer is not visually dominant. When closed, the user should mostly forget a queue exists.
 
-The drawer opens and closes at once however long the list is: every row has the same height and
-only the rows in sight (and a few beyond) are built; the rest of the list is empty space of the
+At completion, **New batch** returns to the drop screen without affecting saved files. Additional
+files can be dropped on the completed view and join the list. Hovering with files keeps the ring
+visible and shows the drop instruction below it. Completed results are grouped as
+**Needs attention**, **Saved**, and **Unchanged**, with nonempty group counts and attention
+shown first through **Review files**. **Retry** acts only on failed files in the attention group
+that can be tried at the same path. It keeps each file's captured saving choice and leaves
+successful and unchanged results alone (ADR 0089).
+The drawer opens and closes at once however long the list is. Rows that need attention have
+room for instructions below the file. Only the rows in sight (and a few beyond) are built; the rest of the list is empty space of the
 right height, so the scroll bar stays true.
 
-The list unfolds and folds away rather than appearing at once (ADR 0056). An open list takes all
-of the window but the small focus, and grows with it (ADR 0076).
+The list and the space for the focus use the same animated progress when opening and closing.
+The closing list stops accepting input as soon as closing starts. Short windows tighten vertical
+spacing and leave full paths on the file and folder controls to make room for rows
+(ADRs 0091 and 0093).
+An open list takes all of the window but the small focus, and grows with it (ADRs 0056, 0076 and
+0088). The hide and folder actions use familiar icons with their full labels on hover.
 
 # 32.1 Picking a file, and the way back (ADR 0036)
 
@@ -508,10 +524,11 @@ expose codec choices. Do not require technical setup before starting.
 
 *Added after the original specification (ADR 0009).*
 
-In the main window, files are compressed as soon as they are added. When a result is ready, the
+In the main window, files are compressed as soon as they are added. New installations save copies
+beside the originals. With **Ask** selected, when a result is ready, the
 window shows how much smaller it is and offers **Replace** and **Save copy** for it; with several
-results waiting, both are offered for all of them at once. A result the user never chooses for is
-discarded, and the original stays as it was. The **After each file** setting can answer ahead of time
+results waiting, both are offered for eligible results at once. A result the user never chooses for is
+discarded, and the original stays as it was. The **New files** setting can answer ahead of time
 (§66); from File Explorer it decides the same way (ADR 0058).
 
 # 38. Compress and replace
@@ -562,7 +579,7 @@ Gracil has just claimed, so it never replaces a file that appeared meanwhile.
 If the compressed file is not clearly smaller than the original (at most 80% of it, ADR 0029),
 Gracil neither replaces the original nor saves a copy. Following §2.3, there is no error dialog.
 The file is labelled **Already compressed**, like a file that was already about as small as it
-gets (ADR 0055), with a "!" and the reason written out (ADR 0060). Replace and Save copy are not
+gets (ADR 0055), as a plain status. Replace and Save copy are not
 shown for it, since there is nothing to choose. The original is never touched.
 
 # 41. Metadata preservation
@@ -628,15 +645,20 @@ part of cancellation.
 # 49. Main UI
 
 The empty state is immediately understandable: **Drop videos or images here**, with a way to
-choose files, and the **After each file** pill at its foot (ADR 0055, ADR 0057); the list's line comes up
+choose files, and the **New files** pill at its foot (ADR 0055, ADR 0057); the list's line comes up
 with the first file. Folders can be dropped too. Avoid technical codec terms, terminal-like
 presentation, giant settings pages, dense tables, excessive borders, unnecessary navigation,
 advanced encoder controls and permanent diagnostic information.
 
 The window opens 440 by 480 (ADR 0076). **Esc** steps back, **Space** pauses and resumes,
-**Ctrl+O** chooses files (ADR 0055). **Tab** and **Shift+Tab** move a focus ring through the
-window's controls, **Enter** or **Space** presses the ringed one, and the arrow keys move
-**After each file** (ADR 0059). Gracil follows Windows' **Animation effects** and contrast themes
+**Ctrl+O** chooses files, **Ctrl+Shift+O** chooses folders, and **Ctrl+V** adds files or folders
+copied in File Explorer (ADR 0094). The start screen offers both pickers and explains the
+current saving choice. If there is work to resume and no current batch, **Resume** is the
+prominent action. Both pickers remain available.
+**Tab** and **Shift+Tab** move a focus ring through the
+window's controls and scroll the file list to keep the ringed control visible (ADR 0092).
+**Enter** or **Space** presses the ringed control, and the arrow keys move
+**New files** (ADR 0059). Gracil follows Windows' **Animation effects** and contrast themes
 (ADR 0061).
 
 # 50. Design system
@@ -724,9 +746,10 @@ for next time with the other unfinished files.
 
 # 55. Tray mini-window
 
-A compact tray-associated mini-window (ADR 0021), opened and closed by a click on the tray icon:
+A compact tray-associated mini-window (ADRs 0021 and 0087), opened and closed by a click on the tray icon:
 the current operation, basic progress, pause/resume, and files dropped on it are added like any
-others. It stays open when the user clicks elsewhere; the user intentionally closes/toggles it.
+others. It hides when focus moves to another window, and the work carries on. The close button and
+Escape also dismiss it. A warning remains in the tray when the mini-window only lost focus.
 It is placed against the taskbar's edge, centred on the icon, without assuming the taskbar is
 bottom-right, on whichever monitor holds it.
 
@@ -739,8 +762,8 @@ main window. When the tray icon turned to the warning color while no window was 
 mini-window opens on the file that went wrong.
 
 *Update (ADR 0066):* once the whole list is done, the mini-window shows the done view too: the
-room saved, how the list went, and the files that failed, whose "!" opens the main window on the
-first of them. A Gracil started with Windows makes the mini-window only when the pointer first
+weight of copies, space freed by replacements, and how the list went. **Open Gracil** opens the
+main window on the first problem when one needs attention. A Gracil started with Windows makes the mini-window only when the pointer first
 comes to the tray icon or files come.
 
 *Update (ADR 0076):* the mini-window shows the small focus, the same one the main window shows
@@ -751,12 +774,13 @@ main window and gives it focus.
 
 # 56. Explorer-triggered mini-window
 
-By default, when compression starts from File Explorer (§57): Gracil receives the jobs, the tray
-icon switches to Processing and the mini-window appears.
+When background compression starts from File Explorer (§57) with the main window closed or
+minimized, the tray icon shows progress. If automatic opening is enabled, the mini-window
+displays a brief preview. It hides after eight seconds unless focused or receiving a file drop.
 
 Setting, in the tray menu (ADR 0021): **Show mini-window when compressing from File Explorer** —
-default ON. When OFF, no window appears and compression proceeds entirely in the background. The
-setting never changes compression behavior.
+off for new installations. Existing installations keep their preference. When off, compression
+proceeds in the background. The setting never changes compression behavior.
 
 # 57. Windows 11 File Explorer integration
 
@@ -771,7 +795,7 @@ ignores commands written for the current user only, so Gracil is in File Explore
   administrator's permission once.
 
 Both start `gracil.exe --explorer` with what was picked, and the running Gracil applies the
-**After each file** setting to it. There is no `IExplorerCommand` DLL (ADR 0022 is superseded): File
+**New files** setting to it. There is no `IExplorerCommand` DLL (ADR 0022 is superseded): File
 Explorer never showed one written for the current user.
 
 # 58. Explorer multi-selection
@@ -781,7 +805,7 @@ file; a folder shows **Gracil** with **Compress videos and images**, **Compress 
 **Compress images only** ([ADR 0035](decisions/0035-explorer-folders-and-always.md),
 [ADR 0058](decisions/0058-explorer-send-to-and-main-menu.md)). **Send to → Gracil** sends files
 and folders the same way, both kinds. The words are fixed; the running Gracil applies
-**After each file**: set, the files are compressed in the background as it says; at **Ask**, the window
+**New files**: set, the files are compressed in the background as it says; at **Ask**, the window
 opens and asks.
 
 Folders are looked through away from the window, folder by folder, and work starts with the
@@ -812,7 +836,7 @@ windows-rs in gracil-windows. Do not migrate the application to C++.
 6. Optionally open the mini-window according to the setting.
 7. Process the files.
 
-No console window. Do not initialize the main window unless needed. With **After each file** at **Ask**
+No console window. Do not initialize the main window unless needed. With **New files** at **Ask**
 there is no action, so the main window opens and asks.
 
 # 63. Additive Explorer requests
@@ -820,44 +844,50 @@ there is no action, so the main window opens and asks.
 Explorer requests are additive to the existing scheduler. Do not create unrelated scheduler
 instances.
 
-# 64. Portable distribution
+# 64. Windows installer
 
-Gracil is portable (ADR 0050). It ships as a zip holding Gracil, jpegli, FFmpeg and FFprobe, and
-their licenses, built by `scripts/portable.ps1`. It keeps its data in a `data` folder beside
-itself and nowhere else; without a writable one it runs without saving anything (ADR 0054).
-Removing Gracil is deleting its folder: its start with Windows uses `RunOnce`, which Windows
-forgets by itself once the folder is gone, and **Prepare to delete Gracil** in the tray menu
-takes it out of File Explorer first (ADR 0058). It is free and open source
-(GPL-3.0-or-later), published on GitHub, outside the Microsoft Store.
+Gracil ships as a single `.exe` installer containing Gracil, jpegli, FFmpeg, FFprobe and their
+licenses. GitHub builds it from the tagged source using `scripts/installer.ps1 -ReleaseBuild` and
+the pinned FFmpeg. A pushed tag creates a draft release with the installer and changelog notes
+for the owner to publish (ADRs 0079 and 0086).
 
-Releases are built on GitHub, on a clean Windows machine, from the tagged code alone, with the
-pinned FFmpeg (`scripts/ffmpeg.psd1`): a pushed tag ends in a draft release with the zip and that
-version's changelog notes, which the owner publishes (ADR 0079). No release is built or kept on
-the owner's computer. The owner's Gracil is installed there from each published release's zip
-(`scripts/installer.ps1`), per user in `%LOCALAPPDATA%\Programs\Gracil`; the installer is not
-published (ADR 0081). **Gracil Dev**, built with the `dev` feature, is installed beside it in
-`%LOCALAPPDATA%\Programs\Gracil Dev` by `scripts/update.ps1` after every change, with its own
-name, icons with an amber "Dev" band, data and place in Windows (ADR 0082).
+Gracil is installed per user in `%LOCALAPPDATA%\Programs\Gracil`. It keeps its settings, logs,
+and unfinished list beside the program in `data`. Updates and uninstall leave those files in
+place. The Windows uninstaller removes the Start menu shortcut, Send to, and the RunOnce entry.
+If the machine-wide Explorer menu points to this installation, uninstall requests administrator
+permission to remove its commands. Declining leaves those commands in place.
+
+**Gracil Dev**, built with the `dev` feature, is installed beside it by `scripts/update.ps1`.
+It has its own name, icons with an amber "Dev" band, data and place in Windows (ADR 0082).
 
 # 66. Settings philosophy
 
 Settings stay intentionally small. In the tray menu, **File Explorer integration** groups **Show mini-window when compressing from
-File Explorer** (default ON), **Show Gracil in Send to** (ADR 0050, ADR 0058), on by default, and **Show Gracil in File Explorer's menu…** (ADR 0058),
+File Explorer** (off for new installations), **Show Gracil in Send to** (ADR 0050, ADR 0058), on by default, and **Show Gracil in File Explorer's menu…** (ADR 0058),
 off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. Do not add GPU/CPU/codec
 selection, bitrate, FFmpeg arguments, thread count or advanced encoder configuration.
 
-In the main window, requested by the product owner: **After each file**, a control showing the current default, opening a pill reading **Replace · Ask ·
-Save copy** (ADR 0025, ADR 0060). **Ask**, the default, asks after each file as in §37.1; an end
-answers that question ahead of time for every file that finishes afterwards.
+In the main window, requested by the product owner: **New files**, a control showing the current default, opening a pill reading **Replace · Ask ·
+Save copy** (ADR 0025, ADR 0060). **Save copy** is the default for new installations. Existing settings retain their choice, including
+**Ask** for older settings files without a valid choice. **Ask** lets the user decide after each file.
+The choice is captured when files are added. It stays with queued files and unfinished work,
+including **Ask**. An older unfinished file without a choice is offered for manual saving.
 
-Settings are kept in `data\settings.txt` beside `gracil.exe` (ADR 0054).
+Settings are kept in `data\settings.txt` beside `gracil.exe` (ADR 0054). The main window
+remembers its last normal position in `data\window.txt` across launches. If the previous
+position is off-screen, Gracil fits the window on the nearest available screen (ADR 0088).
 
 # 67. Error handling
 
-Errors shown to users use normal language. When no user action is required, retry automatically
+Errors shown to users use normal language. The list marks problems that need attention and shows
+what to do beside each affected file. When no user action is required, retry automatically
 (for example software decoding) without interrupting. Only show an error when compression
 ultimately failed, the user must act, or a file cannot be safely handled. Technical detail goes
 to logs.
+
+The start screen keeps both pickers visible while Gracil looks through folders. A scan that
+finds no photos or videos says so above the pickers, in the mini-window if it has no work to
+show, or briefly in the status line when the main list already contains files.
 
 # 68. Failure isolation
 
@@ -946,13 +976,12 @@ section it points to says how it is now.
   stream and filesystem-metadata preservation, cancellation, pause/resume.
 - **M5 — Background architecture**: single instance, named-pipe IPC, background invocation, tray
   icon and states, clean process lifetime.
-- **M6 — Tray mini-window**: mini-window, progress, pause/resume, drag and drop, persistent on
+- **M6 — Tray mini-window**: mini-window, progress, pause/resume, drag and drop, dismissal on
   focus loss, multi-monitor positioning, Explorer mini-window preference.
 - **M7 — File Explorer integration**: **Send to** and File Explorer's main menu, multi-selection,
   folders, IPC forwarding (§57–§62; the context-menu extension and its count were replaced by
   ADR 0058).
-- **M8 — Packaging**: a portable zip with FFmpeg and jpegli inside, built by
-  `scripts/portable.ps1` (ADR 0050), on GitHub for releases (ADR 0079).
+- **M8 — Packaging**: a Windows installer with FFmpeg and jpegli, built on GitHub (ADR 0086).
 - **M9 — Image compression** *(added 2026-10-03 at the product owner's request, built
   2026-10-04)*: compress photos and other images the way Gracil compresses video. See §77.1.
 
@@ -990,7 +1019,7 @@ Gracil compresses images with the same philosophy as video:
   sliders, presets or advanced options (§66).
 - **The same flows.** Drop images on the main window or the mini-window, or send them from File
   Explorer (§58). The same choices after compressing: **Replace** or **Save copy**, and the
-  **After each file** setting (ADR 0025). The same safe replacement (§39) and collision-safe names (§40).
+  **New files** setting (ADR 0025). The same safe replacement (§39) and collision-safe names (§40).
 - **Never reject an image** because it is unusual; fall back to simpler ways first. A result that
   is not smaller is not kept (§40.1).
 - **Keep what matters**: date taken, orientation, color profile and the other metadata people
@@ -1019,7 +1048,7 @@ The decisions (ADR 0034 unless named):
    - A gain-map photo becomes its normal picture; true HDR (PQ, HLG) is left as it is; there is
      no size limit.
 4. **The engine**: the JPEG encoder is jpegli only, built by Gracil from Google's official
-   repository (github.com/google/jpegli) at a pinned commit and shipped inside the zip; nothing
+   repository (github.com/google/jpegli) at a pinned commit and included in the installer; nothing
    from libjxl or JPEG XL is used. jpegli reads JPEG directly (through the libjpeg-turbo copy in
    its repository). Other formats are read inside Gracil (the `image` crate for WebP, TIFF and
    BMP) or by the hidden FFmpeg (HEIC, HEIF, AVIF); Windows' own WIC is not used. oxipng and a
@@ -1052,9 +1081,12 @@ reasons, and the section named holds the rule.*
   up, and a quiet line back from a picked file (ADR 0036, §32.1, §32.2).
 - **A list that opens at once**, however long (§32), and **numbers in the system's format**
   (§32.2).
-- **A clear "done"**: the ring's middle turns green with a check mark, with the room saved and
-  how the list went (ADR 0039, now one of the ring's faces, ADR 0076), and **Clear the list**
-  offered under it.
+- **A clear "done"**: when results were saved and none need attention or were stopped, the ring's
+  middle turns green with a check mark, with the weight of
+  copies, space freed by replacements, and how the list went. The main action under it opens
+  the results or the files that need attention (ADRs 0085 and 0089). A warning mark signals
+  files to review, a stop mark signals work set aside, and an equals sign signals unchanged sizes
+  (ADR 0094).
 - **A ring without its track** and no line between pause and stop (ADR 0038).
 - **Several files at once, never in the way**: one video at a time, since one already fills the
   encoder; images several at a time on the processor beside it, fewer when they are very large;
@@ -1074,8 +1106,7 @@ reasons, and the section named holds the rule.*
   hold at most about 65 % of memory, and above 4K the quality is measured at 4K (ADR 0063).
 - **Videos from recent iPhones**, whose spatial sound FFmpeg can't read (ADR 0047), and
   **see-through HEIC and AVIF** (ADR 0048).
-- **Free and open source, outside the Store**, wholly portable (ADR 0050, ADR 0053, ADR 0054,
-  §64). **Intel and AMD graphics compress too** (ADR 0052, §22).
+- **Free and open source, outside the Store**, installed from a Windows `.exe` (ADR 0086, §64). **Intel and AMD graphics compress too** (ADR 0052, §22).
 - **Natural from the first use** (ADR 0055), **the list unfolds** (ADR 0056), **Always stays in
   sight** (ADR 0057), **Gracil really in File Explorer** (ADR 0058, §57), **the keyboard reaches
   everything** (ADR 0059), **reasons in sight** (ADR 0060), **Windows' accessibility settings**
@@ -1140,7 +1171,7 @@ If a requirement becomes technically problematic, explain the conflict before ch
 
 All video processing is local. Do not upload videos, metadata, filenames or paths. No telemetry,
 no analytics, no crash reporting that sends user data without explicit future approval. Gracil
-never connects to the internet: FFmpeg comes inside its zip, and there is no download (§2.2,
+never connects to the internet: FFmpeg comes with the installer, and there is no download (§2.2,
 ADR 0053).
 
 # 84. Definition of success

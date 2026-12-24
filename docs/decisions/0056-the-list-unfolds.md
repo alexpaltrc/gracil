@@ -4,6 +4,9 @@
 (2026-11-16), where an open list takes the room. Asked for by the product owner. Follows up
 [0055](0055-natural-first-use.md), which left it for later.
 
+*Updated by [ADR 0088](0088-window-and-batch-review.md).* The drawer and focus use one
+animation progress, including the space between them.
+
 **Context.** **View files** appeared and disappeared from one frame to the next: the ring jumped
 to its new size and the list was simply there. Every other moving part of Gracil (the marble, the
 pill's stone, the done screen) eases into place. ADR 0055 put this off because animating the

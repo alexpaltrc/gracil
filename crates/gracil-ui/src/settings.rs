@@ -25,11 +25,10 @@ pub struct Settings {
     pub explorer_menu: bool,
     /// Gracil starts with Windows (ADR 0054). On unless turned off.
     pub start_with_windows: bool,
-    /// Show the mini-window when compressing from File Explorer (spec §56). On unless turned off.
+    /// Show the mini-window when compressing from File Explorer (spec §56). Off for new users.
     pub explorer_mini_window: bool,
-    /// What to do with every finished video without asking (ADR 0025). `None`, the default,
-    /// asks after each one.
     pub shared_result: bool,
+    /// What to do with each finished file. New installations save copies; `None` asks.
     pub always: Option<Choice>,
 }
 
@@ -38,9 +37,9 @@ impl Default for Settings {
         Self {
             explorer_menu: true,
             start_with_windows: true,
-            explorer_mini_window: true,
+            explorer_mini_window: false,
             shared_result: false,
-            always: None,
+            always: Some(Choice::SaveCopy),
         }
     }
 }
@@ -67,8 +66,17 @@ impl Settings {
     }
 
     fn read(path: &Path) -> Self {
-        let text = fs::read_to_string(path).unwrap_or_default();
-        let mut settings = Self::default();
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(_) => String::new(),
+        };
+        // Older settings files used to open the mini-window and ask how to save by default.
+        let mut settings = Self {
+            explorer_mini_window: true,
+            always: None,
+            ..Self::default()
+        };
         for line in text.lines() {
             match line
                 .split_once('=')
@@ -122,13 +130,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_add_the_menu_show_the_mini_window_and_ask() {
+    fn defaults_add_the_menu_keep_the_mini_window_closed_and_save_copies() {
         let dir = fresh_dir("default");
         let settings = Settings::read(&dir.join(FILE));
         assert!(settings.explorer_menu);
         assert!(settings.start_with_windows);
-        assert!(settings.explorer_mini_window);
-        assert_eq!(settings.always, None);
+        assert!(!settings.explorer_mini_window);
+        assert_eq!(settings.always, Some(Choice::SaveCopy));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -171,8 +179,9 @@ mod tests {
     fn a_settings_file_from_before_always_still_reads() {
         let dir = fresh_dir("older");
         let path = dir.join(FILE);
-        fs::write(&path, "explorer_mini_window=on\n").unwrap();
-        assert_eq!(Settings::read(&path), Settings::default());
+        fs::write(&path, "explorer_menu=off\n").unwrap();
+        assert!(Settings::read(&path).explorer_mini_window);
+        assert_eq!(Settings::read(&path).always, None);
         fs::remove_dir_all(dir).unwrap();
     }
 }

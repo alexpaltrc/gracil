@@ -8,8 +8,10 @@
 
 use std::any::Any;
 
+use gracil_core::queue::JobId;
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{Operation, Tree, operation, tree};
+use iced::advanced::widget::operation::Scrollable;
+use iced::advanced::widget::{Id, Operation, Tree, operation, tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay, renderer};
 use iced::keyboard::{self, key::Named};
 use iced::{
@@ -26,21 +28,53 @@ pub enum Scope {
     Mini,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowControl {
+    File(JobId),
+    Folder(JobId),
+    Remove(JobId),
+}
+
+impl RowControl {
+    pub fn job(self) -> JobId {
+        match self {
+            Self::File(id) | Self::Folder(id) | Self::Remove(id) => id,
+        }
+    }
+}
+
+/// A focused control has moved outside the visible part of the list.
+#[derive(Debug, Clone, Copy)]
+pub struct RevealRow {
+    pub control: RowControl,
+    pub offset: f32,
+    pub height: f32,
+}
+
 /// What a control that can hold the ring keeps between frames.
 #[derive(Debug, Clone, Copy)]
 pub struct Ring {
     pub scope: Scope,
     pub held: bool,
+    row: Option<RowControl>,
 }
 
 impl Ring {
     pub fn new(scope: Scope) -> Self {
-        Self { scope, held: false }
+        Self {
+            scope,
+            held: false,
+            row: None,
+        }
     }
 
     /// Lets Tab find this control.
     pub fn offer(&mut self, bounds: Rectangle, operation: &mut dyn Operation) {
         operation.custom(None, bounds, self as &mut dyn Any);
+    }
+
+    fn is_in_view(&self, bounds: Rectangle, viewport: &Rectangle) -> bool {
+        self.row.is_none() || viewport.contains(bounds.center())
     }
 
     /// Puts the ring away on a click; returns whether it was held.
@@ -76,14 +110,14 @@ impl Ring {
 
 /// Moves the ring to the next control in `scope`'s window, or the previous one, wrapping round.
 /// With no ring yet, it goes to the first control, or the last.
-pub fn step<Message: Send + 'static>(scope: Scope, forward: bool) -> Task<Message> {
+pub fn step(scope: Scope, forward: bool, list: Option<Id>) -> Task<RevealRow> {
     iced::advanced::widget::operate(Count {
         scope,
         forward,
         total: 0,
         held: None,
+        list,
     })
-    .discard()
 }
 
 /// First the controls are counted, and which one holds the ring found ...
@@ -92,10 +126,11 @@ struct Count {
     forward: bool,
     total: usize,
     held: Option<usize>,
+    list: Option<Id>,
 }
 
-impl Operation for Count {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+impl Operation<RevealRow> for Count {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<RevealRow>)) {
         operate(self);
     }
 
@@ -116,7 +151,7 @@ impl Operation for Count {
         }
     }
 
-    fn finish(&self) -> operation::Outcome<()> {
+    fn finish(&self) -> operation::Outcome<RevealRow> {
         if self.total == 0 {
             return operation::Outcome::None;
         }
@@ -139,11 +174,7 @@ impl Operation for Count {
                 }
             }
         };
-        operation::Outcome::Chain(Box::new(Give {
-            scope: self.scope,
-            to,
-            at: 0,
-        }))
+        operation::Outcome::Chain(Box::new(Give::new(self.scope, to, self.list.clone())))
     }
 }
 
@@ -152,17 +183,51 @@ struct Give {
     scope: Scope,
     to: usize,
     at: usize,
+    list: Option<Id>,
+    viewport: Option<ListViewport>,
+    reveal: Option<RevealRow>,
 }
 
-impl Operation for Give {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+impl Give {
+    fn new(scope: Scope, to: usize, list: Option<Id>) -> Self {
+        Self {
+            scope,
+            to,
+            at: 0,
+            list,
+            viewport: None,
+            reveal: None,
+        }
+    }
+}
+
+impl Operation<RevealRow> for Give {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<RevealRow>)) {
         operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        content: Rectangle,
+        translation: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        if id.is_some() && id == self.list.as_ref() {
+            self.viewport = Some(ListViewport {
+                top: bounds.y,
+                offset: translation.y,
+                height: bounds.height,
+                content_height: content.height,
+            });
+        }
     }
 
     fn custom(
         &mut self,
         _id: Option<&iced::advanced::widget::Id>,
-        _: Rectangle,
+        bounds: Rectangle,
         state: &mut dyn Any,
     ) {
         if let Some(ring) = state
@@ -171,6 +236,71 @@ impl Operation for Give {
         {
             ring.held = self.at == self.to;
             self.at += 1;
+            if ring.held
+                && let Some(control) = ring.row
+                && let Some(viewport) = self.viewport
+                && let Some(offset) = viewport.reveal(bounds)
+            {
+                self.reveal = Some(RevealRow {
+                    control,
+                    offset,
+                    height: viewport.height,
+                });
+            }
+        }
+    }
+
+    fn finish(&self) -> operation::Outcome<RevealRow> {
+        self.reveal
+            .map_or(operation::Outcome::None, operation::Outcome::Some)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ListViewport {
+    top: f32,
+    offset: f32,
+    height: f32,
+    content_height: f32,
+}
+
+impl ListViewport {
+    fn reveal(self, bounds: Rectangle) -> Option<f32> {
+        let start = bounds.y - self.top;
+        // A very short viewport can still keep the middle of the control in view.
+        let end = start + bounds.height;
+        let target = if bounds.height > self.height {
+            start + (bounds.height - self.height) / 2.0
+        } else if start < self.offset {
+            start
+        } else if end > self.offset + self.height {
+            end - self.height
+        } else {
+            self.offset
+        };
+        let target = target.clamp(0.0, (self.content_height - self.height).max(0.0));
+        ((target - self.offset).abs() > 0.5).then_some(target)
+    }
+}
+
+/// Reattaches focus to the same file and action after scrolling rebuilt the list's visible rows.
+pub fn restore_row<Message: Send + 'static>(control: RowControl) -> Task<Message> {
+    iced::advanced::widget::operate(RestoreRow(control)).discard()
+}
+
+struct RestoreRow(RowControl);
+
+impl Operation for RestoreRow {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Any) {
+        if let Some(ring) = state
+            .downcast_mut::<Ring>()
+            .filter(|ring| ring.scope == Scope::Main)
+        {
+            ring.held = ring.row == Some(self.0);
         }
     }
 }
@@ -187,8 +317,8 @@ struct Restart {
     held: bool,
 }
 
-impl Operation for Restart {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+impl Operation<RevealRow> for Restart {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<RevealRow>)) {
         operate(self);
     }
 
@@ -203,15 +333,11 @@ impl Operation for Restart {
         }
     }
 
-    fn finish(&self) -> operation::Outcome<()> {
+    fn finish(&self) -> operation::Outcome<RevealRow> {
         if !self.held {
             return operation::Outcome::None;
         }
-        operation::Outcome::Chain(Box::new(Give {
-            scope: self.scope,
-            to: 0,
-            at: 0,
-        }))
+        operation::Outcome::Chain(Box::new(Give::new(self.scope, 0, None)))
     }
 }
 
@@ -245,6 +371,19 @@ pub fn keyed_if<'a, Message: 'a>(
     Element::new(Keyed {
         scope,
         enabled,
+        row: None,
+        content: button.into(),
+    })
+}
+
+pub fn row_button<'a, Message: 'a>(
+    control: RowControl,
+    button: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Element::new(Keyed {
+        scope: Scope::Main,
+        enabled: true,
+        row: Some(control),
         content: button.into(),
     })
 }
@@ -252,6 +391,7 @@ pub fn keyed_if<'a, Message: 'a>(
 struct Keyed<'a, Message> {
     scope: Scope,
     enabled: bool,
+    row: Option<RowControl>,
     content: Element<'a, Message>,
 }
 
@@ -278,7 +418,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Keyed<'_, Message> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(Ring::new(self.scope))
+        tree::State::new(Ring {
+            row: self.row,
+            ..Ring::new(self.scope)
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -286,6 +429,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Keyed<'_, Message> {
     }
 
     fn diff(&self, tree: &mut Tree) {
+        let ring = tree.state.downcast_mut::<Ring>();
+        if ring.row != self.row {
+            ring.row = self.row;
+            ring.held = false;
+        }
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -334,7 +482,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Keyed<'_, Message> {
         if ring.drop_on_click(event) {
             shell.request_redraw();
         }
+        let in_view = ring.is_in_view(layout.bounds(), viewport);
         if ring.held && is_press(event) {
+            if !in_view {
+                // A pointer scroll can move the focused row out of view before another Tab.
+                shell.capture_event();
+                return;
+            }
             // The button is clicked in its middle, so it does just what a click does, and
             // nothing if it can't be pressed now.
             let middle = mouse::Cursor::Available(layout.bounds().center());
@@ -360,7 +514,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Keyed<'_, Message> {
         }
         // Holding the ring, the button lights up as under the pointer, and a hint around it
         // says its few words, so the keyboard learns what the pointer would.
-        let cursor = if ring.held && reads_the_pointer(event) {
+        let cursor = if ring.held && in_view && reads_the_pointer(event) {
             mouse::Cursor::Available(layout.bounds().center())
         } else {
             cursor
@@ -388,7 +542,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Keyed<'_, Message> {
         viewport: &Rectangle,
     ) {
         let ring = tree.state.downcast_ref::<Ring>();
-        let cursor = if ring.held {
+        let cursor = if ring.held && ring.is_in_view(layout.bounds(), viewport) {
             mouse::Cursor::Available(layout.bounds().center())
         } else {
             cursor
@@ -627,5 +781,50 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for KeyedParts<'_, Message
             viewport,
             renderer,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gracil_core::queue::Queue;
+    use iced::widget::{button, text};
+
+    #[test]
+    fn tab_reveals_the_control_in_either_direction() {
+        let viewport = ListViewport {
+            top: 100.0,
+            offset: 60.0,
+            height: 90.0,
+            content_height: 300.0,
+        };
+        let control = |y| Rectangle {
+            x: 0.0,
+            y,
+            width: 100.0,
+            height: 30.0,
+        };
+        assert_eq!(viewport.reveal(control(200.0)), None);
+        assert_eq!(viewport.reveal(control(240.0)), Some(80.0));
+        assert_eq!(viewport.reveal(control(145.0)), Some(45.0));
+        assert_eq!(viewport.reveal(control(380.0)), Some(210.0));
+    }
+
+    #[test]
+    fn replacing_a_row_widget_does_not_focus_the_new_files_remove_button() {
+        let mut queue = Queue::default();
+        queue.add(["first.png".into(), "second.png".into()]);
+        let first = RowControl::Remove(queue.jobs()[0].id);
+        let second = RowControl::Remove(queue.jobs()[1].id);
+        let row = |control| row_button::<()>(control, button(text("×")));
+        let first_row = row(first);
+        let mut tree = Tree::new(&first_row);
+        tree.state.downcast_mut::<Ring>().held = true;
+        tree.diff(row(first).as_widget());
+        assert!(tree.state.downcast_ref::<Ring>().held);
+        tree.diff(row(second).as_widget());
+        let ring = tree.state.downcast_ref::<Ring>();
+        assert_eq!(ring.row, Some(second));
+        assert!(!ring.held);
     }
 }

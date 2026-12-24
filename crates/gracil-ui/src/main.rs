@@ -120,6 +120,7 @@ fn main() -> iced::Result {
     let result = iced::daemon(Gracil::boot, Gracil::update, view::view)
         .title(Gracil::title)
         .theme(Gracil::theme)
+        .scale_factor(|state, _| state.text_scale)
         .subscription(Gracil::subscription)
         .default_font(style::FONT)
         .run();

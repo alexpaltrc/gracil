@@ -8,7 +8,8 @@
 **Smaller videos and photos that look exactly the same.**
 
 A small, free Windows 11 app. Drop files in, and Gracil works out how far each one can be
-compressed before anyone could tell the difference. Then you choose whether to keep it.
+compressed before anyone could tell the difference. New installations save lighter copies beside
+the originals.
 
 [**Download for Windows 11**](https://github.com/alexpaltrc/gracil/releases/latest) ·
 [How it works](docs/how-gracil-works.md) · [Questions](docs/faq.md)
@@ -27,7 +28,8 @@ people watching normally see no difference. Photos are measured the same way, wi
 and made with jpegli, Google's modern JPEG compressor.
 
 🛡️ **Your original is safe.** Gracil never writes over a file while it works. You see the result
-first, `120 MB → 78 MB`, and choose **Save copy** or **Replace original**. A replaced file keeps its name
+first, `120 MB → 78 MB`, when you set **New files** to **Ask**. Replacement happens when
+you choose **Replace original** or turn on automatic replacement. A replaced file keeps its name
 and creation date, so it still sorts in the same place. If the result wouldn't be clearly
 smaller, there is no result to choose. If anything goes wrong, even a power cut, your original is
 put back.
@@ -42,12 +44,11 @@ keep working.
 to see what really works, and picks the fastest. Without one, it uses the processor, just as well.
 
 🪟 **It feels like part of Windows.** Windows 11's own colors, your accent color, light and dark
-mode, contrast themes, and the **Animation effects** setting. It can be used entirely from the
+mode, contrast themes, **Animation effects**, and **Text size** at startup. It can be used entirely from the
 keyboard, in English or Spanish, with numbers written the way your region writes them.
 
-🔒 **Private, and portable.** No account, no internet, no installer. Unpack the zip anywhere,
-even on a USB drive. Gracil keeps its settings in its own folder, and deleting the folder removes
-it.
+🔒 **Private.** No account or internet connection is needed. The Windows installer includes
+Gracil's tools and licenses. Gracil keeps its settings in its own folder.
 
 ## The details
 
@@ -59,10 +60,15 @@ you don't have to think about.
 </p>
 
 - One ring follows a file from start to end. A marble rolls around it as the file compresses,
-  then the ring closes and says how much smaller the file came out, and when the list is done a
-  check mark draws itself under what you saved: **2.4 GB smaller**.
+  then the ring closes and says how much smaller the file came out. A check mark appears when the
+  batch saved files and has nothing to review or resume. Other marks signal files to review,
+  a stopped batch or unchanged sizes. The summary shows how much the copies weigh and how much space replacing
+  originals freed. **Show files** opens the list. If any files need attention, **Review files**
+  opens that group and lets you retry eligible files after fixing the problem.
 - A finished file can be dragged straight out of the window, into a folder, a chat or an email,
   like a file in File Explorer.
+- To add files or folders, drop them, choose them in Gracil, or copy them in File Explorer and
+  press **Ctrl+V** in Gracil.
 - Next to the clock, a small ring fills as the list moves along. Close the window and the work
   continues there.
 - The time left is a calm *about 20 min*. It comes down as the work goes on, and never creeps up
@@ -81,14 +87,14 @@ you don't have to think about.
 ## Compress from File Explorer
 
 Select videos, photos or whole folders, then right-click and choose **Send to → Gracil**. Gracil
-puts itself there the first time it opens. At the foot of its window, open **After each file**
+puts itself there the first time it opens. At the foot of its window, open **New files**
 to choose **Replace**, **Ask** or **Save copy** for files that finish next.
 
 ## Download
 
-Get the newest `Gracil-<version>-x64.zip` from
-[Releases](https://github.com/alexpaltrc/gracil/releases/latest), unpack it anywhere and open
-`gracil.exe`. Each zip is built by GitHub from the tagged code, not on anyone's own computer.
+Download and run `Gracil-<version>-setup.exe` from [Releases](https://github.com/alexpaltrc/gracil/releases).
+GitHub builds the installer from the tagged code. Windows Settings can uninstall Gracil and remove
+its Explorer shortcuts.
 Gracil isn't signed, so the first time Windows may warn about it: choose **More info**, then
 **Run anyway**. It needs Windows 11, 64-bit.
 
@@ -100,7 +106,7 @@ windows, the app (Iced, drawn with Direct3D 12), and everything Gracil asks of W
 ```powershell
 .\scripts\check.ps1       # formatting, Clippy and every test
 cargo run -p gracil-ui    # a development build, which runs beside the Gracil you use
-.\scripts\portable.ps1    # the zip, in target\portable, with the pinned FFmpeg
+.\scripts\installer.ps1 -Dev    # the local Gracil Dev installer, with the pinned FFmpeg
 ```
 
 Releases are built by GitHub from a pushed tag and left as a draft to publish
@@ -118,5 +124,5 @@ Gracil is built on [FFmpeg](https://ffmpeg.org), [jpegli](https://github.com/goo
 ## License
 
 Copyright © 2026 Alex Palacios. Gracil is free software under the
-[GNU General Public License, version 3 or later](LICENSE). The zip includes the licenses of
+[GNU General Public License, version 3 or later](LICENSE). The installer includes the licenses of
 everything inside it.

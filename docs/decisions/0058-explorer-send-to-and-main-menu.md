@@ -7,6 +7,7 @@ Supersedes the per-user COM menu of [0022](0022-explorer-command.md) and items 4
 [0057](0057-always-in-sight.md) gave for them), and the `gracil-shell` parts of
 [0006](0006-explorer-extension-forwards-only.md), [0011](0011-english-and-spanish.md) and
 [0054](0054-wholly-portable.md). Changes spec §58.
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** Since ADR 0050, File Explorer's menu was `gracil_shell.dll`, an `IExplorerCommand`
 COM server registered for the current user under `HKCU\Software\Classes`, so no administrator was

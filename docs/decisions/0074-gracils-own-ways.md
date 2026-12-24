@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-11-15). Decided by the product owner. The first two points of
 item 1 changed by [ADR 0081](0081-the-owners-gracil-installed.md): the owner's Gracil is
 installed, and Gracil Dev is installed beside it ([ADR 0082](0082-gracil-dev-installed.md)).
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** Some of the ways Gracil is made and shipped were decided early and on purpose, and
 they hold even where other projects of the same owner do things differently.

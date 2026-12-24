@@ -3,6 +3,13 @@
 **Status:** Accepted, built (2026-10-04); changed by ADR 0055 (2026-10-05), below, and by
 [ADR 0076](0076-the-ring-stays.md) (2026-11-16): the finished view is one of the ring's faces.
 Asked for by the product owner after compressing a folder of more than 15,000 files (spec §77.3).
+Updated by ADRs 0085, 0088 and 0091.
+The completion marks are extended by [0094](0094-clear-batch-states-and-paste.md).
+
+*Updated by [ADR 0085](0085-copies-first.md).* The completion summary separates copies from space freed and highlights Show files.
+
+*Updated by [ADR 0088](0088-window-and-batch-review.md).* Results are grouped and New batch
+returns to the drop screen.
 
 **Changed** by [ADR 0055](0055-natural-first-use.md) (2026-10-05): the green middle and check mark
 appear only when something became smaller; otherwise the big line says why nothing was, and

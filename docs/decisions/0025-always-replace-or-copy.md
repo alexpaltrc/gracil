@@ -4,6 +4,11 @@
 Requested by the product owner (2026-10-03). Adds a second setting to
 spec §66 and lets [0009](0009-choose-after-compressing.md)'s question be answered once, ahead of
 time.
+Updated by ADRs 0085 and 0088.
+
+*Updated by [ADR 0085](0085-copies-first.md).* New installations start with Save copy. Existing settings keep their choice.
+
+*Updated by [ADR 0088](0088-window-and-batch-review.md).* New files capture the current choice when added.
 
 **Changed** by [ADR 0058](0058-explorer-send-to-and-main-menu.md) (2026-10-07): File Explorer's
 commands no longer carry a choice of their own (item 3); the running Gracil applies **Always** to

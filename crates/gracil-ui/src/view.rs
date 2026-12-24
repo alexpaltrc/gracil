@@ -4,6 +4,7 @@
 use std::ffi::OsStr;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::time::Duration;
 
 use gracil_core::job::JobState;
 use gracil_core::queue::{Job, JobId};
@@ -13,14 +14,14 @@ use iced::alignment::Vertical;
 use iced::widget::operation::{self, AbsoluteOffset};
 use iced::widget::text::Wrapping;
 use iced::widget::{Id, Space, button, column, container, row, scrollable, text, tooltip};
-use iced::{Center, Color, Element, Fill, Padding, Size, Task, Theme, window};
+use iced::{Center, Color, Element, Fill, Font, Padding, Size, Task, Theme, window};
 
-use crate::app::{EngineState, Finished, Gracil, Message};
+use crate::app::{DrawerSection, EngineState, Finished, Gracil, Message};
 use crate::appear::appear;
 use crate::card::card;
 use crate::carry::carry;
-use crate::dial::{self, Controls, Dial, Face, Shows};
-use crate::focus::{Scope, keyed, keyed_if};
+use crate::dial::{self, BatchMark, Controls, Dial, Face, Shows};
+use crate::focus::{RowControl, Scope, keyed, keyed_if, row_button};
 use crate::pill::pill;
 use crate::reveal::reveal;
 use crate::style::{self, Surface, size, space};
@@ -32,13 +33,13 @@ const DRAWER_NAME_CHARS: usize = 26;
 /// The mini-window is narrower than the main window's small focus.
 const MINI_NAME_CHARS: usize = 22;
 const TOOLTIP_WIDTH: f32 = 240.0;
-/// The height of every row in the list. All rows are the same height, so only the rows in sight
-/// are built, however long the list is (spec §77.3).
+/// Ordinary rows occupy one line. Rows with instructions reserve a few more lines.
 const ROW_HEIGHT: f32 = 30.0;
+const ATTENTION_EXTRA: f32 = 48.0;
 /// Rows built beyond each edge of what is in sight, so scrolling never shows a gap.
 const ROWS_BEYOND: usize = 4;
 /// The list, so it can be scrolled to a file.
-const DRAWER_LIST: Id = Id::new("drawer-list");
+pub const DRAWER_LIST: Id = Id::new("drawer-list");
 
 /// The heights of the window's lines, in logical pixels: the view shares out the window's room
 /// from them, so each is held to its own.
@@ -56,15 +57,13 @@ const BELOW_RING: f32 = 88.0;
 const LARGE: f32 = ABOVE_RING + space::M + dial::SIZE + space::M + BELOW_RING;
 /// What the focus keeps clear above and below what it shows.
 const FOCUS_EDGE: f32 = space::S;
-/// The small focus: the ring beside the words, as in the mini-window. It is what shows while the
-/// window has no room for the large one, as it hasn't while the list is open.
-const SMALL: f32 = dial::SMALL + 2.0 * space::M;
 /// The least of the list that shows, however small the window: its header and two files.
 const DRAWER_LEAST: f32 = 2.0 * space::S + DRAWER_HEADER + space::XS + 2.0 * ROW_HEIGHT;
 
 /// The main window's size when it opens, in logical pixels: room for the large focus, with its
 /// ring in the middle.
 pub const WINDOW: Size = Size::new(440.0, 480.0);
+pub const MIN_WINDOW: Size = Size::new(360.0, 340.0);
 
 /// How far down the list is scrolled and how tall its visible part is, in logical pixels.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -75,13 +74,15 @@ pub struct DrawerScroll {
 
 impl DrawerScroll {
     /// Scrolled so the row at `index` is in sight, a row below the top when it can be.
-    pub fn showing(self, index: usize) -> Self {
-        let top = index as f32 * ROW_HEIGHT;
-        if top >= self.offset && top + ROW_HEIGHT <= self.offset + self.height {
+    pub fn showing(self, index: usize, attention: &[usize], all_expanded: bool) -> Self {
+        let top = row_top(index, attention, all_expanded);
+        if top >= self.offset
+            && row_top(index + 1, attention, all_expanded) <= self.offset + self.height
+        {
             return self;
         }
         Self {
-            offset: (top - ROW_HEIGHT).max(0.0),
+            offset: row_top(index.saturating_sub(1), attention, all_expanded),
             ..self
         }
     }
@@ -99,44 +100,103 @@ impl DrawerScroll {
 
     /// The rows of a list of `len` that are in sight, or nearly, in a list `height` tall: the
     /// list tells its height only once it is scrolled, and may have grown with the window since.
-    fn rows(self, len: usize, height: f32) -> Range<usize> {
+    fn rows(
+        self,
+        len: usize,
+        height: f32,
+        attention: &[usize],
+        all_expanded: bool,
+    ) -> Range<usize> {
         let height = self.height.max(height).max(0.0);
-        let first = (self.offset.max(0.0) / ROW_HEIGHT) as usize;
-        let last = ((self.offset.max(0.0) + height) / ROW_HEIGHT).ceil() as usize;
+        let offset = self.offset.max(0.0);
+        let first = row_at(offset, len, attention, all_expanded);
+        let edge = offset + height;
+        let last = row_at(edge, len, attention, all_expanded);
+        let last = last + usize::from(row_top(last, attention, all_expanded) < edge);
         let start = first.saturating_sub(ROWS_BEYOND).min(len);
         start..(last + ROWS_BEYOND).clamp(start, len)
     }
 }
 
+fn row_top(index: usize, attention: &[usize], all_expanded: bool) -> f32 {
+    let expanded = if all_expanded {
+        index
+    } else {
+        attention.partition_point(|&row| row < index)
+    };
+    index as f32 * ROW_HEIGHT + expanded as f32 * ATTENTION_EXTRA
+}
+
+fn row_at(offset: f32, len: usize, attention: &[usize], all_expanded: bool) -> usize {
+    let (mut first, mut end) = (0, len);
+    while first < end {
+        let mid = first + (end - first) / 2;
+        if row_top(mid + 1, attention, all_expanded) <= offset {
+            first = mid + 1;
+        } else {
+            end = mid;
+        }
+    }
+    first
+}
+
 /// How the main window's room is shared out (ADR 0076).
 struct Room {
-    /// How tall the focus is, once the list has finished opening or closing.
+    /// How tall the focus is at the current point in the transition.
     focus: f32,
     /// How tall the list is while open.
     drawer: f32,
+    /// Vertical spacing relaxes as the window grows. Horizontal margins stay the same.
+    gap: f32,
 }
 
 impl Room {
     fn of(state: &Gracil) -> Self {
-        let listed = !state.queue.is_empty();
+        Self::for_window(
+            state.main_size.height,
+            !state.queue.is_empty(),
+            !state.offered.is_empty() && !state.queue.is_empty(),
+            state.cleared.is_some(),
+            state.drawer_progress,
+        )
+    }
+
+    fn for_window(
+        height: f32,
+        listed: bool,
+        offered: bool,
+        cleared: bool,
+        drawer_progress: f32,
+    ) -> Self {
+        let gap = (space::XS + (height - MIN_WINDOW.height) * 0.1).clamp(space::XS, space::M);
         let lines = [
             (true, ALWAYS),
             (listed, FOOTER),
-            (!state.offered.is_empty(), NOTE),
-            (state.cleared.is_some(), NOTE),
+            (offered, NOTE),
+            (cleared, NOTE),
         ];
         let lines: f32 = lines
             .iter()
             .filter(|(shown, _)| *shown)
-            .map(|(_, height)| height + space::M)
+            .map(|(_, height)| height + gap)
             .sum();
-        let inside = state.main_size.height - 2.0 * space::M - lines;
+        let inside = height - 2.0 * gap - lines;
         // An open list takes all the room but the small focus's, however many files it holds, so
         // the window is laid out the same way every time it opens.
-        let drawer = (inside - SMALL - space::M).max(DRAWER_LEAST);
-        let open = listed && state.drawer_open;
-        let focus = inside - if open { drawer + space::M } else { 0.0 };
-        Self { focus, drawer }
+        let small_focus = dial::SMALL + 2.0 * gap.max(FOCUS_EDGE);
+        let drawer = (inside - small_focus - gap).max(DRAWER_LEAST);
+        let focus = inside
+            - if listed {
+                (drawer + gap) * drawer_progress
+            } else {
+                0.0
+            };
+        Self { focus, drawer, gap }
+    }
+
+    /// On shorter windows the path moves off the list, leaving more room for its rows.
+    fn compact(&self) -> bool {
+        self.gap < space::M
     }
 
     /// Whether the focus has room for the ring in its middle.
@@ -169,11 +229,11 @@ pub fn view(state: &Gracil, window: window::Id) -> Element<'_, Message> {
     } else {
         focus(state, lit, &room)
     };
-    let shows = appear(shown(state, lit, large), face(style::card, lit), shows);
+    let shows = appear(shown(state, large), face(style::card, lit), shows);
     let focus = card(
         style::card,
         lit,
-        if large || asking || lit || state.focused().is_none() {
+        if large || asking || state.focused().is_none() {
             container(shows)
                 .center(Fill)
                 .padding([FOCUS_EDGE, space::M])
@@ -185,30 +245,32 @@ pub fn view(state: &Gracil, window: window::Id) -> Element<'_, Message> {
         },
     );
 
-    let mut content = column![focus].spacing(space::M);
+    let mut content = column![focus].spacing(room.gap);
+    let padding = [room.gap, space::M];
     if asking {
-        return container(content).padding(space::M).into();
+        return container(content).padding(padding).into();
     }
-    if !state.offered.is_empty() {
-        content = content.push(offer(state));
+    if !state.offered.is_empty() && !state.queue.is_empty() {
+        content = content.push(note(offer(state, false)));
     }
     if state.cleared.is_some() {
         content = content.push(undo(state));
     }
     if !state.queue.is_empty() {
-        content = content.push(footer(state));
-        if state.drawer_open || state.drawer_folding {
-            content = content.push(reveal(
-                drawer(state, room.drawer),
+        let mut below = column![footer(state, lit)];
+        if state.drawer_open || state.drawer_progress > 0.0 {
+            below = below.push(reveal(
+                column![Space::new().height(room.gap), drawer(state, &room)],
+                state.drawer_progress,
                 state.drawer_open,
-                Message::DrawerFolded,
             ));
         }
+        content = content.push(below);
     }
     // Always in sight, the empty window included: it is also what File Explorer's menu follows,
     // so it can be set before the files come (ADR 0057).
     content = content.push(always(state));
-    container(content).padding(space::M).into()
+    container(content).padding(padding).into()
 }
 
 /// The color of `surface`, lit or not: what a view coming in on it fades in from.
@@ -225,8 +287,8 @@ fn key(of: impl Hash) -> u64 {
 
 /// Files left unfinished the last time Gracil closed, and a way to carry on with them or let them
 /// go (ADR 0042). A quiet line, never a dialog (spec §2.3).
-fn offer(state: &Gracil) -> Element<'_, Message> {
-    note(row![
+fn offer(state: &Gracil, primary: bool) -> iced::widget::Row<'_, Message> {
+    row![
         keyed(
             Scope::Main,
             button(
@@ -235,29 +297,36 @@ fn offer(state: &Gracil) -> Element<'_, Message> {
                     state.text.carry_on,
                     state.text.unfinished(state.offered.len())
                 ))
-                .size(size::CAPTION)
+                .size(if primary { size::BODY } else { size::CAPTION })
             )
-            .style(style::quiet_button)
+            .padding([space::XS, space::S])
+            .style(if primary {
+                style::action_button
+            } else {
+                style::quiet_button
+            })
             .on_press(Message::ContinueUnfinished)
         ),
-        keyed(
-            Scope::Main,
-            hint(
-                button(text(state.text.leave_files).size(size::CAPTION))
-                    .style(style::quiet_button)
-                    .on_press(Message::LetGoUnfinished),
-                state.text.forget_unfinished,
-            ),
+        icon_button(
+            "\u{e711}",
+            state.text.forget_unfinished,
+            Message::LetGoUnfinished,
         ),
-    ])
+    ]
+    .spacing(space::XS)
+    .align_y(Center)
 }
 
 /// For a few seconds after Clear: a quiet way to put the list back, never a question first.
 fn undo(state: &Gracil) -> Element<'_, Message> {
     note(row![
-        text(state.text.list_cleared)
-            .size(size::CAPTION)
-            .style(style::muted),
+        text(if state.cleared_for_new_batch {
+            state.text.new_batch_started
+        } else {
+            state.text.list_cleared
+        })
+        .size(size::CAPTION)
+        .style(style::muted),
         keyed(
             Scope::Main,
             button(text(state.text.undo).size(size::CAPTION))
@@ -320,11 +389,9 @@ fn always(state: &Gracil) -> Element<'_, Message> {
 /// come in softly: the question before leaving, files dragged over, the empty window, a file
 /// without a ring, or the ring, which stays through everything it shows (ADR 0076): then only
 /// the words around it change, each coming in softly by itself.
-fn shown(state: &Gracil, lit: bool, large: bool) -> u64 {
+fn shown(state: &Gracil, large: bool) -> u64 {
     if state.confirming_exit {
         key(0)
-    } else if lit {
-        key(1)
     } else if state.selected.is_none() && state.finished().is_some() {
         key((2, large))
     } else if let Some(job) = state.focused() {
@@ -333,14 +400,11 @@ fn shown(state: &Gracil, lit: bool, large: bool) -> u64 {
             None => key((3, job.id, large)),
         }
     } else {
-        key((4, state.gathering > 0))
+        key(4)
     }
 }
 
 fn focus<'a>(state: &'a Gracil, lit: bool, room: &Room) -> Element<'a, Message> {
-    if lit {
-        return text(state.text.release_to_add).size(size::TITLE).into();
-    }
     let surface = face(style::card, false);
     // Once everything is done, a clear "done" instead of the last file (ADR 0039).
     if state.selected.is_none()
@@ -358,28 +422,76 @@ fn focus<'a>(state: &'a Gracil, lit: bool, room: &Room) -> Element<'a, Message> 
             Some(ring) => large(file_scene(state, job, ring), surface, room.lift()),
             None => ringless(state, job),
         },
-        None if state.gathering > 0 => text(state.text.looking).size(size::TITLE).into(),
         None => {
-            let instruction = cannot_work(state).unwrap_or(state.text.drop_files_here);
-            let empty = column![
-                text(instruction)
-                    .size(if cannot_work(state).is_some() {
+            let unavailable = cannot_work(state);
+            let recovering = !state.offered.is_empty() && state.gathering == 0;
+            let title = if lit {
+                state.text.release_to_add
+            } else if state.gathering > 0 {
+                state.text.looking
+            } else if state.no_files_found.is_some() {
+                state.text.no_files_found
+            } else {
+                unavailable.unwrap_or(state.text.drop_files_here)
+            };
+            let mut empty = column![
+                text("\u{e8b7}")
+                    .font(Font::with_name("Segoe Fluent Icons"))
+                    .size(34)
+                    .style(style::muted),
+                text(title)
+                    .size(if unavailable.is_some() {
                         size::BODY
                     } else {
                         size::TITLE
                     })
-                    .align_x(Center),
-                keyed(
-                    Scope::Main,
-                    button(text(state.text.choose_files).size(size::BODY))
-                        .style(style::quiet_button)
-                        .on_press(Message::ChooseFiles)
-                ),
-            ]
-            .spacing(space::S)
-            .align_x(Center)
-            .max_width(320);
-            empty.into()
+                    .align_x(Center)
+            ];
+            if unavailable.is_none() && state.gathering == 0 {
+                let note = match state.always() {
+                    Some(Choice::SaveCopy) => state.text.copies_beside_originals,
+                    Some(Choice::Replace) => state.text.replace_on_intake,
+                    None => state.text.ask_on_intake,
+                };
+                empty = empty.push(
+                    text(note)
+                        .size(size::CAPTION)
+                        .style(style::muted)
+                        .align_x(Center),
+                );
+            }
+            if recovering {
+                empty = empty.push(offer(state, true));
+            }
+            empty
+                .push(
+                    row![
+                        keyed(
+                            Scope::Main,
+                            button(text(state.text.choose_files).size(size::BODY))
+                                .padding([space::XS, space::M])
+                                .style(if recovering || state.gathering > 0 {
+                                    style::quiet_button
+                                } else {
+                                    style::action_button
+                                })
+                                .on_press(Message::ChooseFiles),
+                        ),
+                        keyed(
+                            Scope::Main,
+                            button(text(state.text.choose_folders).size(size::CAPTION))
+                                .style(style::quiet_button)
+                                .on_press(Message::ChooseFolders),
+                        ),
+                    ]
+                    .spacing(space::S)
+                    .align_y(Center)
+                    .wrap(),
+                )
+                .spacing(space::S)
+                .align_x(Center)
+                .max_width(320)
+                .into()
         }
     }
 }
@@ -441,10 +553,15 @@ fn done_ring(state: &Gracil, finished: &Finished) -> Dial {
     Dial {
         shows: Shows::Finished,
         fraction: None,
-        // Files Stop set aside mean the list isn't all done: no check.
-        face: Face::Done {
-            went_well: state.went_well(finished),
-        },
+        face: Face::Done(if finished.failed > 0 {
+            BatchMark::Review
+        } else if state.interrupted() {
+            BatchMark::Interrupted
+        } else if finished.compressed > 0 {
+            BatchMark::Saved
+        } else {
+            BatchMark::Unchanged
+        }),
     }
 }
 
@@ -469,9 +586,7 @@ fn heading<'a>(
                 .into(),
             key((0, list.round)),
             match job.state {
-                JobState::Compressing | JobState::Preparing
-                    if !state.waiting_for_battery(job.state) =>
-                {
+                JobState::Compressing if !state.waiting_for_battery(job.state) => {
                     Status::plain(crate::text::progress(list.fraction))
                 }
                 _ => status(state, job),
@@ -569,62 +684,42 @@ fn file_scene<'a>(state: &'a Gracil, job: &'a Job, ring: Dial) -> Scene<'a> {
     }
 }
 
-/// The whole list is done: how much room was saved above the ring with its green check, and
-/// below how the list went and the way to a new start (ADR 0039).
+/// The whole list is done. The ring stays in place and the main action opens the file list.
 fn done_scene<'a>(state: &'a Gracil, finished: &Finished) -> Scene<'a> {
-    let headline = state.text.headline(finished);
+    let headline = state.text.headline(finished, state.interrupted());
     let width = (state.main_size.width - 4.0 * space::M).min(360.0);
     let above = text(headline.clone())
         .size(fitting(&headline, width))
         .wrapping(Wrapping::None);
-    let mut how = row![].spacing(space::S).align_y(Center);
+    let mut below = column![].spacing(space::XS).align_x(Center);
+    let sizes = state
+        .text
+        .placed_sizes(finished)
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    if !sizes.is_empty() {
+        below = below.push(text(sizes).size(size::BODY).align_x(Center));
+    }
     let summary = state.text.summary(finished);
     if !summary.is_empty() {
-        how = how.push(text(summary).size(size::BODY).style(style::muted));
-    }
-    // What failed leads to those files, with the reason under each.
-    if finished.failed > 0 {
-        how = how.push(keyed(
-            Scope::Main,
-            button(
-                row![
-                    text(state.text.failed(finished.failed)).size(size::BODY),
-                    text("!").size(size::BODY).style(style::notice),
-                ]
-                .spacing(space::XS)
-                .align_y(Center),
-            )
-            .padding(0)
-            .style(style::quiet_button)
-            .on_press(Message::ShowProblem),
-        ));
-    }
-    let mut below = column![how].spacing(space::XS).align_x(Center);
-    if let Some((failure, shared_by_all)) = state.common_fault() {
         below = below.push(
-            text(state.text.fault_reason(failure, shared_by_all))
+            text(summary)
                 .size(size::CAPTION)
                 .style(style::muted)
                 .align_x(Center),
         );
     }
-    if finished.compressed > 0 && state.show_drag_hint() {
+    if finished.compressed > 0
+        && finished.failed == 0
+        && finished.already == 0
+        && state.show_drag_hint()
+    {
         below = below.push(caption((state.text.drag_ring)(
             finished.compressed,
             &crate::text::number(finished.compressed),
         )));
     }
-    // The way to a new start: back to the empty window, ready for the next files.
-    below = below.push(
-        container(keyed(
-            Scope::Main,
-            button(text(state.text.clear_list).size(size::BODY))
-                .padding([space::XS, space::M])
-                .style(style::quiet_button)
-                .on_press(Message::Clear),
-        ))
-        .padding(Padding::default().top(space::S)),
-    );
+    below = below.push(done_actions(state));
     Scene {
         above: above.into(),
         ring: done_ring(state, finished),
@@ -632,6 +727,39 @@ fn done_scene<'a>(state: &'a Gracil, finished: &Finished) -> Scene<'a> {
         below: below.into(),
         keys: (key((2, &headline)), key(2)),
     }
+}
+
+fn show_files(state: &Gracil) -> Element<'static, Message> {
+    let label = if state.finished().is_some_and(|finished| finished.failed > 0) {
+        state.text.review_files
+    } else {
+        state.text.view_files
+    };
+    keyed(
+        Scope::Main,
+        button(text(label).size(size::BODY))
+            .padding([space::XS, space::M])
+            .style(style::action_button)
+            .on_press(Message::ShowFiles),
+    )
+}
+
+fn new_batch(state: &Gracil) -> Element<'static, Message> {
+    keyed(
+        Scope::Main,
+        button(text(state.text.new_batch).size(size::CAPTION))
+            .padding([space::XS, space::S])
+            .style(style::quiet_button)
+            .on_press(Message::NewBatch),
+    )
+}
+
+fn done_actions(state: &Gracil) -> Element<'static, Message> {
+    row![show_files(state), new_batch(state)]
+        .spacing(space::S)
+        .align_y(Center)
+        .wrap()
+        .into()
 }
 
 /// The headline's size: a title's, or a little smaller when a longer line, in a language with
@@ -729,6 +857,9 @@ fn small_file<'a>(
     if mini && state.is_waiting(job.id) {
         shown.label = state.text.pending.to_owned();
     }
+    if !mini && state.drawer_open && state.selected == Some(job.id) {
+        shown.notice = None;
+    }
     let explain = if mini {
         Explain::Link(job.id)
     } else if state.selected == Some(job.id) {
@@ -746,7 +877,9 @@ fn small_file<'a>(
             }
             details = details.push(choices(state, job, scope, ready));
         }
-        Some(Outcome::Placed { choice, path, .. }) => {
+        Some(Outcome::Placed { choice, path, .. })
+            if !mini && !state.drawer_open && state.drawer_progress == 0.0 =>
+        {
             details = details.push(caption(placed_caption(state, job, *choice, path)));
         }
         _ => {}
@@ -763,12 +896,7 @@ fn small_file<'a>(
                 .on_press(Message::Cancel),
         ));
     }
-    if mini {
-        let waiting = state.waiting_to_compress();
-        if waiting > 0 {
-            details = details.push(caption(state.text.in_line(waiting)));
-        }
-    } else if let Some(back) = way_back(state) {
+    if !mini && let Some(back) = way_back(state) {
         details = details.push(back);
     }
     let stage = match outcome {
@@ -787,8 +915,7 @@ fn small_file<'a>(
     )
 }
 
-/// The small focus once the whole list is done (ADR 0066): the ring with its check, how much room
-/// was saved, how the list went, and what failed, whose "!" leads to the first of those files.
+/// The small focus once the whole list is done, including the tray's quiet summary.
 fn small_done<'a>(
     state: &'a Gracil,
     finished: &Finished,
@@ -796,32 +923,23 @@ fn small_done<'a>(
     surface: impl Fn(&Theme) -> Color + 'a,
 ) -> Element<'a, Message> {
     let mut details =
-        column![text(state.text.headline(finished)).size(size::BODY)].spacing(space::XS);
+        column![text(state.text.headline(finished, state.interrupted())).size(size::BODY)]
+            .spacing(space::XS);
+    let sizes = state
+        .text
+        .placed_sizes(finished)
+        .collect::<Vec<_>>()
+        .join("  ·  ");
+    if !sizes.is_empty() {
+        details = details.push(text(sizes).size(size::CAPTION));
+    }
     let summary = state.text.summary(finished);
-    if !summary.is_empty() {
+    let drawer_visible = state.drawer_open || state.drawer_progress > 0.0;
+    if !summary.is_empty() && (scope != Scope::Main || !drawer_visible) {
         details = details.push(text(summary).size(size::CAPTION).style(style::muted));
     }
-    if finished.failed > 0 {
-        details = details.push(
-            row![
-                text(state.text.failed(finished.failed))
-                    .size(size::CAPTION)
-                    .style(style::muted),
-                keyed(
-                    scope,
-                    button(text("!").size(size::BODY).style(style::notice))
-                        .padding([0.0, space::XS])
-                        .style(style::quiet_button)
-                        .on_press(if scope == Scope::Mini {
-                            Message::OpenProblem
-                        } else {
-                            Message::ShowProblem
-                        }),
-                ),
-            ]
-            .spacing(space::XS)
-            .align_y(Center),
-        );
+    if scope == Scope::Main && !drawer_visible {
+        details = details.push(done_actions(state));
     }
     small(
         Some(done_ring(state, finished)),
@@ -879,6 +997,10 @@ fn mini(state: &Gracil, window: window::Id) -> Element<'_, Message> {
             None if state.gathering > 0 => {
                 (key(3), text(state.text.looking).size(size::BODY).into())
             }
+            None if state.no_files_found.is_some() => (
+                key(6),
+                text(state.text.no_files_found).size(size::BODY).into(),
+            ),
             None => {
                 let empty =
                     text(cannot_work(state).unwrap_or(state.text.drop_files_here)).size(size::BODY);
@@ -886,50 +1008,43 @@ fn mini(state: &Gracil, window: window::Id) -> Element<'_, Message> {
             }
         }
     };
-    let side = column![
+    let controls = row![
+        Space::new().width(Fill),
         keyed(
             Scope::Mini,
-            button(text("×").size(size::BODY))
+            button(text(state.text.open_gracil).size(size::CAPTION))
                 .padding([space::XS, space::S])
                 .style(style::quiet_button)
-                .on_press(Message::CloseMini)
+                .on_press(if state.waiting_count() > 1 {
+                    Message::OpenPending
+                } else if finished.is_some_and(|result| result.failed > 0) {
+                    Message::OpenProblem
+                } else {
+                    Message::OpenMain
+                })
         ),
-        Space::new().height(Fill),
         keyed(
             Scope::Mini,
-            button(
-                text(if state.waiting_count() > 1 {
-                    format!(
-                        "{} ({})",
-                        state.text.pending_link,
-                        crate::text::number(state.waiting_count())
-                    )
-                } else {
-                    state.text.open_gracil.to_owned()
-                })
-                .size(size::CAPTION)
+            hint(
+                button(text("×").size(size::BODY))
+                    .padding([space::XS, space::S])
+                    .style(style::quiet_button)
+                    .on_press(Message::CloseMini),
+                state.text.close_default
             )
-            .padding([space::XS, space::S])
-            .style(style::quiet_button)
-            .on_press(if state.waiting_count() > 1 {
-                Message::OpenPending
-            } else {
-                Message::OpenMain
-            })
         ),
     ]
-    .align_x(iced::Right);
+    .align_y(Center);
     card(
         style::bare,
         lit,
         container(
-            row![
+            column![
                 container(appear(shows, face(style::bare, lit), body))
                     .width(Fill)
                     .center_y(Fill),
-                side
+                controls
             ]
-            .spacing(space::S)
             .height(Fill),
         )
         // The ring is as far from the window's left edge as from its top and bottom.
@@ -947,13 +1062,8 @@ fn exit_question(state: &Gracil) -> Element<'_, Message> {
         state.waiting_count(),
         state.gathering > 0,
     );
-    let question = if state.preparing_to_delete {
-        state.text.prepare_question
-    } else {
-        state.text.exit_question
-    };
     column![
-        text(question).size(size::TITLE),
+        text(state.text.exit_question).size(size::TITLE),
         text(explanation).size(size::BODY).style(style::muted),
         // Carrying on is the safe answer, so it is the one in the accent, first, as in Windows'
         // own dialogs; leaving is still one click away.
@@ -990,33 +1100,33 @@ fn choices(state: &Gracil, job: &Job, scope: Scope, ready: &Outcome) -> Element<
         Scope::Mini => (size::CAPTION, [5.0, space::S], space::XS),
     };
     let action = |label: &'static str, choice: Choice| {
-        let can = ready.can_choose(choice);
-        keyed_if(
+        keyed(
             scope,
-            can,
             button(text(label).size(text_size))
                 .padding(padding)
-                .style(if choice == Choice::SaveCopy {
+                .style(if scope == Scope::Main && choice == Choice::SaveCopy {
                     style::action_button
                 } else {
                     style::quiet_button
                 })
-                .on_press_maybe(can.then_some(Message::Choose(job.id, choice))),
+                .on_press(Message::Choose(job.id, choice)),
         )
     };
-    row![
-        action(state.text.save_copy, Choice::SaveCopy),
-        action(
-            if scope == Scope::Mini {
-                state.text.always_choices[0]
-            } else {
-                state.text.replace
-            },
-            Choice::Replace
-        )
-    ]
-    .spacing(spacing)
-    .into()
+    let copy = ready
+        .can_choose(Choice::SaveCopy)
+        .then(|| action(state.text.save_copy, Choice::SaveCopy));
+    let replace = ready.can_choose(Choice::Replace).then(|| {
+        let label = if scope == Scope::Mini {
+            state.text.always_choices[0]
+        } else {
+            state.text.replace
+        };
+        action(label, Choice::Replace)
+    });
+    row![]
+        .extend(copy.into_iter().chain(replace))
+        .spacing(spacing)
+        .into()
 }
 
 fn placed_caption(state: &Gracil, job: &Job, choice: Choice, path: &std::path::Path) -> String {
@@ -1073,7 +1183,9 @@ impl Status {
 
 fn status(state: &Gracil, job: &Job) -> Status {
     match job.state {
-        JobState::Pending | JobState::Preparing | JobState::Prepared if state.paused => {
+        JobState::Pending | JobState::Preparing | JobState::Prepared | JobState::Compressing
+            if state.paused =>
+        {
             Status::plain(state.text.paused)
         }
         // A laptop's battery running low holds the work quietly, saying why (ADR 0063).
@@ -1116,12 +1228,9 @@ fn status(state: &Gracil, job: &Job) -> Status {
                     Status::plain(state.text.smaller(sizes.smaller_by()))
                 }
                 // Either way the file is left as it was, in the same words (ADR 0055).
-                Some(Outcome::Failed(
-                    failure @ (Failure::NotSmaller | Failure::AsSmallAsItGets),
-                )) => Status {
-                    label: state.text.already_compressed.into(),
-                    notice: Some(state.text.failure(*failure)),
-                },
+                Some(Outcome::Failed(Failure::NotSmaller | Failure::AsSmallAsItGets)) => {
+                    Status::plain(state.text.already_compressed)
+                }
                 Some(Outcome::Failed(failure)) => Status {
                     label: state.text.not_compressed.into(),
                     notice: Some(state.text.failure(*failure)),
@@ -1146,6 +1255,17 @@ fn detail(state: &Gracil, job: &Job) -> Status {
             notice: problem.map(|failure| state.text.failure(failure)),
         },
         Some(Outcome::Placed { sizes, .. }) => Status::plain(state.text.change(*sizes)),
+        _ if job.state == JobState::Compressing
+            && !state.paused
+            && !state.waiting_for_battery(job.state)
+            && job.fraction.is_some() =>
+        {
+            Status::plain(format!(
+                "{} · {}",
+                state.text.compressing,
+                crate::text::progress(job.fraction.unwrap_or_default())
+            ))
+        }
         _ => status(state, job),
     }
 }
@@ -1233,12 +1353,10 @@ fn name(job: &Job, max_chars: usize, text_size: f32) -> Element<'static, Message
 /// The line under the focus: how the list goes on its left, and on its right the way into the
 /// list and the way to add files. Always one line: what doesn't fit gives way, the least needed
 /// first (ADR 0076).
-fn footer(state: &Gracil) -> Element<'_, Message> {
+fn footer(state: &Gracil, lit: bool) -> Element<'_, Message> {
     let waiting = state.waiting_count();
-    let toggle = if state.drawer_open {
-        state.text.hide_files.to_owned()
-    } else if waiting > 0 {
-        format!("{} ({})", state.text.view_files, state.text.ready(waiting))
+    let toggle = if waiting > 0 {
+        state.text.ready(waiting)
     } else {
         state.text.view_files.to_owned()
     };
@@ -1251,39 +1369,90 @@ fn footer(state: &Gracil) -> Element<'_, Message> {
                 .on_press(message),
         )
     };
-    let taken = measure(&toggle, size::CAPTION)
-        + measure(state.text.add_files, size::CAPTION)
-        + 6.0 * space::S;
-    let list = quiet(
-        toggle,
-        if waiting > 0 && !state.drawer_open {
+    let done = state.finished().is_some();
+    let show_new_batch = done && (state.drawer_open || state.selected.is_some());
+    let add_controls = !done || state.drawer_open;
+    let mut taken = if state.drawer_open {
+        32.0
+    } else if !done || state.selected.is_some() {
+        measure(&toggle, size::CAPTION) + 2.0 * space::S
+    } else {
+        0.0
+    };
+    if show_new_batch {
+        taken += measure(state.text.new_batch, size::CAPTION) + 2.0 * space::S;
+    }
+    if add_controls {
+        taken += 64.0;
+    }
+    let list = if state.drawer_open {
+        Some(icon_button(
+            "\u{e70e}",
+            state.text.hide_files,
+            Message::ToggleDrawer,
+        ))
+    } else if !done || state.selected.is_some() {
+        let action = if waiting > 0 {
             Message::OpenPending
         } else {
             Message::ToggleDrawer
-        },
-    );
-    let add = quiet(state.text.add_files.to_owned(), Message::ChooseFiles);
+        };
+        Some(quiet(toggle, action))
+    } else {
+        None
+    };
     let room = state.main_size.width - 2.0 * space::M - space::S - taken;
-    row![
-        container(
-            text(summary(state, room))
-                .size(size::CAPTION)
-                .style(style::muted)
-                .wrapping(Wrapping::None)
-        )
-        .width(Fill)
-        .padding(Padding::default().left(space::S)),
-        list,
-        add
-    ]
-    .align_y(Center)
-    .height(FOOTER)
-    .into()
+    let status: Element<'_, Message> = if state.drawer_open
+        && waiting > 0
+        && !lit
+        && state.folder_problem.is_none()
+        && state.no_files_found.is_none()
+    {
+        quiet(state.text.ready(waiting), Message::OpenPending)
+    } else {
+        text(if lit {
+            state.text.release_to_add.to_owned()
+        } else if state.drawer_open && state.folder_problem.is_some() {
+            state.text.cannot_show_in_folder.to_owned()
+        } else {
+            summary(state, room)
+        })
+        .size(size::CAPTION)
+        .style(style::muted)
+        .into()
+    };
+    let mut footer = row![
+        container(status)
+            .width(Fill)
+            .padding(Padding::default().left(space::S))
+    ];
+    if let Some(list) = list {
+        footer = footer.push(list);
+    }
+    if show_new_batch {
+        footer = footer.push(new_batch(state));
+    }
+    if add_controls {
+        footer = footer.push(icon_button(
+            "\u{e710}",
+            state.text.add_to_batch,
+            Message::ChooseFiles,
+        ));
+        footer = footer.push(icon_button(
+            "\u{e8f4}",
+            state.text.add_folders_to_batch,
+            Message::ChooseFolders,
+        ));
+    }
+    footer.align_y(Center).height(FOOTER).into()
 }
 
 /// How the list goes, in as many of its parts as fit on one line `room` wide. Once all is done,
 /// the focus already says how it went, so the line says nothing.
 fn summary(state: &Gracil, room: f32) -> String {
+    if state.gathering == 0 && state.no_files_found.is_some() {
+        return state.text.no_files_found.to_owned();
+    }
     if state.selected.is_none() && state.finished().is_some() {
         return String::new();
     }
@@ -1317,7 +1486,8 @@ fn summary(state: &Gracil, room: f32) -> String {
 }
 
 /// The list: a card of its own, `height` tall.
-fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
+fn drawer<'a>(state: &'a Gracil, room: &Room) -> Element<'a, Message> {
+    let height = room.drawer;
     let quiet = |label: String, message: Option<Message>| {
         keyed_if(
             Scope::Main,
@@ -1351,45 +1521,138 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
         state.text.clear.into(),
         any_removable.then_some(Message::Clear),
     );
-    let header: Element<'_, Message> =
-        if header_width + measure(state.text.clear, size::CAPTION) + 4.0 * space::S
-            > state.main_size.width - 2.0 * space::M
-        {
-            column![header, clear].into()
-        } else {
-            header.push(Space::new().width(Fill)).push(clear).into()
-        };
-
-    let (total, done) = state.total();
-    let in_all = (done >= 2 && state.selected.is_none()).then(|| caption(state.text.in_all(total)));
-
-    let jobs = state.queue.jobs();
-    let shown = state.drawer_scroll.rows(jobs.len(), height);
-    let above = shown.start as f32 * ROW_HEIGHT;
-    let below = (jobs.len() - shown.end) as f32 * ROW_HEIGHT;
-    let rows = jobs[shown].iter().map(|job| {
-        let line = row![
-            // The whole path on hover, or with the ring (ADR 0066).
-            hint_owned(
-                container(name(job, DRAWER_NAME_CHARS, size::BODY)).width(Fill),
-                job.path.display().to_string(),
-            ),
-            status_line(&drawer_status(state, job), size::CAPTION, Explain::Hover),
-        ]
-        .spacing(space::M)
-        .align_y(Center);
-        let remove = quiet(
-            "×".into(),
-            state.can_remove(job).then_some(Message::Remove(job.id)),
-        );
-        row![
-            carry(
+    let header: Element<'_, Message> = if state.finished().is_some() {
+        let groups = DrawerSection::ALL.into_iter().filter_map(|section| {
+            let count = state.drawer_rows(section)?.len();
+            (count > 0).then_some((section, count))
+        });
+        let multiple = groups.clone().count() > 1;
+        let mut groups = row![].extend(groups.map(|(section, count)| {
+            let label = match section {
+                DrawerSection::Attention => state.text.section_attention,
+                DrawerSection::Saved => state.text.section_saved,
+                DrawerSection::Other => state.text.section_other,
+            };
+            let label =
+                text(format!("{label} · {}", crate::text::number(count))).size(size::CAPTION);
+            if multiple {
                 keyed(
                     Scope::Main,
+                    button(label)
+                        .padding([space::XS, space::S])
+                        .style(if state.drawer_section == section {
+                            style::picked_row
+                        } else {
+                            style::quiet_button
+                        })
+                        .on_press(Message::DrawerSection(section)),
+                )
+            } else {
+                container(label).padding([space::XS, space::S]).into()
+            }
+        }));
+        if state.drawer_section == DrawerSection::Attention && state.retry_count() > 0 {
+            let label = (state.text.retry_files)(&crate::text::number(state.retry_count()));
+            groups = groups.push(keyed(
+                Scope::Main,
+                button(text(label).size(size::CAPTION))
+                    .padding([space::XS, space::S])
+                    .style(style::action_button)
+                    .on_press(Message::RetryAttention),
+            ));
+        }
+        groups.spacing(space::XS).align_y(Center).wrap().into()
+    } else if header_width + measure(state.text.clear, size::CAPTION) + 4.0 * space::S
+        > state.main_size.width - 2.0 * space::M
+    {
+        column![header, clear].into()
+    } else {
+        header.push(Space::new().width(Fill)).push(clear).into()
+    };
+
+    let (total, done) = state.total();
+    let group = state.drawer_rows(state.drawer_section);
+    let in_all = (done >= 2
+        && state.selected.is_none()
+        && (group.is_none() || state.drawer_section == DrawerSection::Saved))
+        .then(|| caption(state.text.in_all(total)));
+
+    let jobs = state.queue.jobs();
+    let len = group.map_or(jobs.len(), <[JobId]>::len);
+    let attention = if group.is_none() {
+        state.attention_rows()
+    } else {
+        Vec::new()
+    };
+    let all_expanded = group.is_some() && state.drawer_section == DrawerSection::Attention;
+    let shown = state
+        .drawer_scroll
+        .rows(len, height, &attention, all_expanded);
+    let above = row_top(shown.start, &attention, all_expanded);
+    let below =
+        row_top(len, &attention, all_expanded) - row_top(shown.end, &attention, all_expanded);
+    let rows = shown
+        .filter_map(|index| match group {
+            Some(group) => state.queue.get(group[index]),
+            None => jobs.get(index),
+        })
+        .map(|job| {
+            let mut status = drawer_status(state, job);
+            let instructions = status.notice.take().filter(|_| {
+                state
+                    .outcomes
+                    .get(&job.id)
+                    .is_some_and(Outcome::needs_attention)
+            });
+            let selected = state.selected == Some(job.id);
+            let saved = match state.outcomes.get(&job.id) {
+                Some(Outcome::Placed { path, .. }) => Some(path),
+                _ => None,
+            };
+            let actions = if saved.is_some() { 60.0 } else { 28.0 };
+            let name_width = state.main_size.width
+                - 2.0 * space::M
+                - 4.0 * space::S
+                - space::M
+                - style::SCROLL_BAR
+                - actions
+                - measure(&status.label, size::CAPTION);
+            let label = container(
+                text(drawer_name(&job.file_name(), name_width))
+                    .size(size::BODY)
+                    .wrapping(Wrapping::None),
+            )
+            .width(Fill);
+            // Once selected, the full path is available above the list. Leave the other rows
+            // and group controls uncovered while the pointer is still over the selected name.
+            let label = if selected {
+                label.into()
+            } else {
+                hint_owned(label, job.path.display().to_string())
+            };
+            let line = row![label, status_line(&status, size::CAPTION, Explain::Hover)]
+                .spacing(space::M)
+                .align_y(Center);
+            let removable = state.can_remove(job);
+            let remove = button(text("×").size(size::CAPTION))
+                .padding([5.0, space::S])
+                .style(style::quiet_button)
+                .on_press_maybe(removable.then_some(Message::Remove(job.id)));
+            let remove = if removable {
+                row_button(
+                    RowControl::Remove(job.id),
+                    hint(remove, state.text.remove_from_list),
+                )
+            } else {
+                remove.into()
+            };
+            let mut line = row![carry(
+                row_button(
+                    RowControl::File(job.id),
                     button(line)
                         .padding([space::XS, space::S])
                         .width(Fill)
-                        .style(if state.selected == Some(job.id) {
+                        .style(if selected {
                             style::picked_row
                         } else {
                             style::quiet_button
@@ -1397,13 +1660,28 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
                         .on_press(Message::Select(job.id))
                 ),
                 carries(state, Scope::Main, job),
-            ),
-            remove,
-        ]
-        .align_y(Center)
-        .height(ROW_HEIGHT)
-        .into()
-    });
+            ),];
+            if let Some(path) = saved {
+                line = line.push(folder_button(state, job.id, path));
+            }
+            let line = line.push(remove).align_y(Center).height(ROW_HEIGHT);
+            let Some(instructions) = instructions else {
+                return line.into();
+            };
+            column![
+                line,
+                container(
+                    row![
+                        text("!").size(size::BODY).style(style::notice),
+                        text(instructions).size(size::CAPTION),
+                    ]
+                    .spacing(space::XS)
+                )
+                .padding([0.0, space::S]),
+            ]
+            .height(ROW_HEIGHT + ATTENTION_EXTRA)
+            .into()
+        });
 
     let mut content = column![header].spacing(space::XS).padding(space::S);
     if let Some(line) = in_all {
@@ -1413,18 +1691,29 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
                 .center_y(DRAWER_SUM),
         );
     }
-    if let Some(job) = state.selected.and_then(|id| state.queue.get(id)) {
-        content = content.push(
+    if !room.compact()
+        && let Some(job) = state.selected.and_then(|id| state.queue.get(id))
+    {
+        let result = match state.outcomes.get(&job.id) {
+            Some(Outcome::Placed { path, .. }) => Some(path),
+            _ => None,
+        };
+        let path = result.unwrap_or(&job.path);
+        let location = row![
             scrollable(
-                text(job.path.display().to_string())
+                text(path.display().to_string())
                     .size(size::CAPTION)
                     .wrapping(Wrapping::None),
             )
             .direction(scrollable::Direction::Horizontal(
                 scrollable::Scrollbar::new(),
             ))
-            .height(32),
-        );
+            .width(Fill)
+            .height(Fill),
+        ]
+        .align_y(Center)
+        .height(32);
+        content = content.push(location);
     }
     content = content.push(
         scrollable(
@@ -1453,6 +1742,48 @@ fn drawer(state: &Gracil, height: f32) -> Element<'_, Message> {
         .width(Fill)
         .style(style::drawer)
         .into()
+}
+
+fn icon_button(
+    glyph: &'static str,
+    label: &'static str,
+    message: Message,
+) -> Element<'static, Message> {
+    keyed(Scope::Main, hint(icon(glyph, message), label))
+}
+
+fn folder_button(state: &Gracil, id: JobId, path: &std::path::Path) -> Element<'static, Message> {
+    let action = Message::ShowInFolder(id);
+    let label = state.text.show_in_folder;
+    row_button(
+        RowControl::Folder(id),
+        hint_owned(
+            icon("\u{e838}", action),
+            format!("{label}\n{}", path.display()),
+        ),
+    )
+}
+
+fn drawer_name(name: &str, width: f32) -> String {
+    for limit in [DRAWER_NAME_CHARS, 20, 14] {
+        let shortened = shorten(name, limit);
+        if measure(&shortened, size::BODY) <= width {
+            return shortened;
+        }
+    }
+    shorten(name, 8)
+}
+
+fn icon(glyph: &'static str, message: Message) -> Element<'static, Message> {
+    button(
+        text(glyph)
+            .font(Font::with_name("Segoe Fluent Icons"))
+            .size(size::BODY),
+    )
+    .padding([space::XS, space::S])
+    .style(style::quiet_button)
+    .on_press(message)
+    .into()
 }
 
 /// `content`, saying a few words about itself on hover.
@@ -1484,6 +1815,8 @@ fn hint_owned<'a>(content: impl Into<Element<'a, Message>>, words: String) -> El
         tooltip::Position::Top,
     )
     .style(style::tooltip)
+    // A long path shouldn't obscure a group tab as soon as a row slides under the pointer.
+    .delay(Duration::from_millis(500))
     .gap(space::XS)
     .into()
 }
@@ -1511,29 +1844,47 @@ mod tests {
     #[test]
     fn only_rows_in_sight_are_built() {
         let top = DrawerScroll::default();
-        assert_eq!(top.rows(0, 148.0), 0..0);
-        assert_eq!(top.rows(3, 148.0), 0..3);
+        assert_eq!(top.rows(0, 148.0, &[], false), 0..0);
+        assert_eq!(top.rows(3, 148.0, &[], false), 0..3);
         // 148 pixels show five rows of 30, plus four beyond the bottom edge.
-        assert_eq!(top.rows(15_031, 148.0), 0..9);
+        assert_eq!(top.rows(15_031, 148.0, &[], false), 0..9);
         // A list that grew with the window since it last said its height.
-        assert_eq!(top.rows(15_031, 300.0), 0..14);
+        assert_eq!(top.rows(15_031, 300.0, &[], false), 0..14);
         let further = DrawerScroll {
             offset: 300.0 * ROW_HEIGHT + 10.0,
             height: 148.0,
         };
-        assert_eq!(further.rows(15_031, 148.0), 296..310);
+        assert_eq!(further.rows(15_031, 148.0, &[], false), 296..310);
         let end = DrawerScroll {
             offset: 15_026.0 * ROW_HEIGHT,
             height: 148.0,
         };
-        assert_eq!(end.rows(15_031, 148.0), 15_022..15_031);
+        assert_eq!(end.rows(15_031, 148.0, &[], false), 15_022..15_031);
+    }
+
+    #[test]
+    fn scrolling_accounts_for_inline_instructions() {
+        let attention = [5, 20];
+        let scroll = DrawerScroll::default().showing(20, &attention, false);
+        assert_eq!(scroll.offset, 19.0 * ROW_HEIGHT + ATTENTION_EXTRA);
+        assert_eq!(scroll.rows(100, 108.0, &attention, false), 15..25);
+    }
+
+    #[test]
+    fn a_large_attention_group_builds_only_a_few_expanded_rows() {
+        let top = DrawerScroll::default();
+        assert_eq!(top.rows(15_031, 148.0, &[], true), 0..6);
+        let late = top.showing(15_000, &[], true);
+        assert!(late.rows(15_031, 148.0, &[], true).contains(&15_000));
+        assert_eq!(late.offset, 14_999.0 * (ROW_HEIGHT + ATTENTION_EXTRA));
     }
 
     #[test]
     fn the_large_focus_fits_the_window_as_it_opens() {
         // The window as it opens, less its edges, the line under the focus and Always.
         let focus = WINDOW.height - 2.0 * space::M - (FOOTER + space::M) - (ALWAYS + space::M);
-        let room = Room { focus, drawer: 0.0 };
+        let room = Room::for_window(WINDOW.height, true, false, false, 0.0);
+        assert_eq!(room.focus, focus);
         assert!(room.large());
         // And its ring is within a few pixels of the focus's very middle.
         let ring_middle = FOCUS_EDGE
@@ -1543,6 +1894,17 @@ mod tests {
             + dial::SIZE / 2.0
             + (focus - 2.0 * FOCUS_EDGE - room.lift() - LARGE) / 2.0;
         assert!((ring_middle - focus / 2.0).abs() <= 6.0, "{ring_middle}");
+    }
+
+    #[test]
+    fn a_short_window_leaves_room_for_rows_below_a_wrapped_results_header() {
+        let room = Room::for_window(MIN_WINDOW.height, true, true, false, 1.0);
+        let wrapped_header = 2.0 * DRAWER_HEADER + space::XS;
+        let viewport = room.drawer - 2.0 * space::S - wrapped_header - space::XS;
+        assert!(room.compact());
+        assert!(viewport >= ROW_HEIGHT + 3.0 * space::S, "{viewport}");
+        let with_two_notices = Room::for_window(MIN_WINDOW.height, true, true, true, 1.0);
+        assert!(with_two_notices.drawer - 2.0 * space::S - wrapped_header >= ROW_HEIGHT);
     }
 
     #[test]

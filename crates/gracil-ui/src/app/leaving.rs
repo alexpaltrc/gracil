@@ -50,6 +50,7 @@ impl Gracil {
     /// Stops every file being worked on, leaving their originals as they were, and leaves once
     /// they have tidied up (see `update`). Files still waiting are not started.
     pub(super) fn exit_now(&mut self) {
+        self.remember_main_position();
         self.exiting = true;
         self.confirming_exit = false;
         // Stopping marks the files being worked on as stopped; they are still to be done.
@@ -87,9 +88,6 @@ impl Gracil {
         }
         if let Some(tray) = &self.tray {
             tray.remove();
-        }
-        if self.preparing_to_delete {
-            place::prepare_to_delete();
         }
         let unchosen: Vec<PathBuf> = self
             .outcomes

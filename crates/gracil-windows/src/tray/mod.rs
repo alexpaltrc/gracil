@@ -2,8 +2,8 @@
 //!
 //! The icon lives on a thread of its own with a hidden window that receives the taskbar's
 //! messages: a click shows or hides the mini-window; the right-click menu offers Open, the
-//! settings (starting with Windows, File Explorer's menu, the mini-window), Prepare to delete
-//! and Exit. The icon follows the taskbar between light and dark, passes on changes to Windows'
+//! settings (starting with Windows, File Explorer's menu, the mini-window), and Exit.
+//! The icon follows the taskbar between light and dark, passes on changes to Windows'
 //! colors, and comes back if File Explorer restarts. Gracil tells it what to show with
 //! [`Tray::show`]; it never polls.
 
@@ -65,8 +65,6 @@ pub enum TrayEvent {
     ExplorerMiniWindow,
     /// The menu's start with Windows setting was clicked, to turn it the other way.
     StartWithWindows,
-    /// Prepare to delete Gracil, in the icon's menu: out of Windows, then exit.
-    PrepareToDelete,
     /// Exit in the icon's menu.
     Exit,
     /// Windows changed how apps should look or move: light or dark, the accent color, a contrast
@@ -90,7 +88,6 @@ pub struct TrayMenu {
     /// The setting for Gracil starting with Windows.
     pub start_with_windows: String,
     /// Taking Gracil out of Windows before its folder is deleted.
-    pub prepare_to_delete: String,
     pub exit: String,
 }
 
@@ -111,7 +108,6 @@ const EXIT: usize = 2;
 const EXPLORER_MINI_WINDOW: usize = 3;
 const EXPLORER_MENU: usize = 4;
 const START_WITH_WINDOWS: usize = 5;
-const PREPARE_TO_DELETE: usize = 6;
 const EXPLORER_MAIN_MENU: usize = 7;
 
 /// Everything the icon's window needs, shared with the rest of Gracil.
@@ -122,7 +118,6 @@ struct Shared {
     explorer_integration: Vec<u16>,
     explorer_mini_window: Vec<u16>,
     start_with_windows: Vec<u16>,
-    prepare_to_delete: Vec<u16>,
     exit: Vec<u16>,
     on_event: Box<dyn Fn(TrayEvent) + Send + Sync>,
     current: Mutex<Current>,
@@ -169,7 +164,6 @@ impl Tray {
             explorer_integration: wide(&menu.explorer_integration),
             explorer_mini_window: wide(&menu.explorer_mini_window),
             start_with_windows: wide(&menu.start_with_windows),
-            prepare_to_delete: wide(&menu.prepare_to_delete),
             exit: wide(&menu.exit),
             on_event: Box::new(on_event),
             current: Mutex::new(Current {
@@ -492,12 +486,6 @@ fn show_menu(window: HWND, x: i32, y: i32) {
             shared.explorer_mini_window.as_ptr(),
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
-        AppendMenuW(
-            menu,
-            MF_STRING,
-            PREPARE_TO_DELETE,
-            shared.prepare_to_delete.as_ptr(),
-        );
         AppendMenuW(menu, MF_STRING, EXIT, shared.exit.as_ptr());
         SetMenuDefaultItem(menu, OPEN as u32, 0);
         SetForegroundWindow(window);
@@ -520,7 +508,6 @@ fn show_menu(window: HWND, x: i32, y: i32) {
         EXPLORER_MAIN_MENU => notify(TrayEvent::ExplorerMainMenu),
         EXPLORER_MINI_WINDOW => notify(TrayEvent::ExplorerMiniWindow),
         START_WITH_WINDOWS => notify(TrayEvent::StartWithWindows),
-        PREPARE_TO_DELETE => notify(TrayEvent::PrepareToDelete),
         EXIT => notify(TrayEvent::Exit),
         _ => {}
     }

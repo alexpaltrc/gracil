@@ -1,11 +1,5 @@
-# Builds Gracil's portable folder and zip (ADR 0050). See docs/development/packaging.md.
-#
-#   scripts/portable.ps1                       release build + folder in target\portable\Gracil
-#                                               + target\portable\Gracil-<version>-x64.zip
-#   scripts/portable.ps1 -FFmpeg <folder>      take ffmpeg.exe and ffprobe.exe from <folder>
-#   scripts/portable.ps1 -Dev                  Gracil Dev's folder, target\portable\Gracil Dev,
-#                                               with no zip; scripts/installer.ps1 -Dev installs
-#                                               it (ADR 0082)
+# Stages the files included in Gracil's installer. Pass -Dev to stage Gracil Dev.
+# See docs/development/packaging.md.
 #
 # FFmpeg is the pinned build in scripts\ffmpeg.psd1; without -FFmpeg, the first folder on PATH
 # holding executables with the pinned hashes is used. Exit codes are checked explicitly, as in
@@ -48,12 +42,16 @@ if ($Dev) { cargo build --release -p gracil-ui --features dev } else { cargo bui
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $name = if ($Dev) { 'Gracil Dev' } else { 'Gracil' }
 
-# A fresh folder every time, so nothing from an older build ends up in the zip, and no zip of an
-# older version stays beside the new one.
-$portable = Join-Path $root 'target\portable'
-$layout = Join-Path $portable $name
-if (Test-Path -LiteralPath $layout) { Remove-Item -LiteralPath $layout -Recurse -Force }
-if (-not $Dev) { Remove-Item -Path (Join-Path $portable 'Gracil-*.zip') -Force -ErrorAction SilentlyContinue }
+# Rebuild this edition's staging folder without touching the other edition.
+$staging = Join-Path $root 'target\installer-files'
+$layout = Join-Path $staging $name
+if (Test-Path -LiteralPath $layout) {
+    $resolved = (Resolve-Path -LiteralPath $layout).ProviderPath
+    if ($resolved -ne [IO.Path]::GetFullPath($layout) -or (Get-Item -LiteralPath $layout).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw "Unexpected staging folder: $resolved"
+    }
+    Remove-Item -LiteralPath $resolved -Recurse -Force
+}
 $licenses = Join-Path $layout 'licenses'
 $tools = Join-Path $layout 'ffmpeg'
 New-Item -ItemType Directory -Path $layout, $licenses, $tools | Out-Null
@@ -109,13 +107,4 @@ Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $lice
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'licenses.ps1') -Out (Join-Path $licenses 'rust-libraries.txt')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-if ($Dev) {
-    Write-Host "Gracil Dev $version ready in $layout"
-    exit 0
-}
-$zip = Join-Path $portable "Gracil-$version-x64.zip"
-# Windows' own tar writes the zip, with the Gracil folder at its top; named in full, since Git's
-# tar may come first on the PATH and can't read Windows paths.
-& (Join-Path $env:SystemRoot 'System32\tar.exe') -a -c -f $zip -C $portable Gracil
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Write-Host "Gracil $version ready in $layout and $zip"
+Write-Host "$name $version ready in $layout"

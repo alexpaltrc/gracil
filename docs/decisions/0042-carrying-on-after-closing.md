@@ -1,6 +1,7 @@
 # 0042 — Carrying on after closing
 
 **Status:** Accepted, built (2026-10-04).
+The recovery action is updated by [0094](0094-clear-batch-states-and-paste.md).
 
 **Context.** A long list, such as 15,078 files, takes many hours. If Gracil closes before it is
 done (the user chooses **Exit**, Gracil stops suddenly, or the computer is turned off), everything

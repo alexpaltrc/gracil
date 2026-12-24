@@ -9,15 +9,19 @@ crate inherits it.
 - Before a release, a pass over the documentation: search it for *planned*, *proposed*,
   *later*, *for now*, *(in progress)*, *not built*, *not yet* and *untried*, and confirm each is
   still true or fix it ([ADR 0080](../decisions/0080-documentation-always-true.md)).
+- Before tagging, check the local changes (including untracked files) and the commits that
+  the release will include. Verify the intended features are in the release commit and that
+  `scripts/release-notes.ps1 -Version X.Y.Z` shows their entries from the matching changelog
+  section. GitHub builds the code and reads the changelog from that tagged commit.
 - Release: change to `X.Y.Z`, give its section of `CHANGELOG.md` its date, commit, tag `vX.Y.Z`
   and push the tag. GitHub's **release** workflow (`.github/workflows/release.yml`) stops if the
-  tag isn't the version in `Cargo.toml`, builds the zip from that tag and leaves a draft release
-  with the zip and that version's section of the changelog as its notes
+  tag isn't the version in `Cargo.toml`, builds the installer from that tag and leaves a draft release
+  with the installer and that version's section of the changelog as its notes
   (`scripts/release-notes.ps1`); the owner publishes it
   ([ADR 0079](../decisions/0079-releases-built-on-github.md)). To try the build without
-  releasing anything, run the **release** workflow by hand: the zip is kept with the run and no
+  releasing anything, run the **release** workflow by hand: the installer is kept with the run and no
   release is made.
-- Once the owner publishes it, install it on their computer with its installer
+- Once the owner publishes it, download and run the published installer
   (`scripts/installer.ps1 -Version X.Y.Z`, [Packaging](packaging.md)).
 - Right after the release, change to the next `-dev` version (`1.0.1-dev`) in its own commit.
 
@@ -28,7 +32,7 @@ on GitHub was `1.0.0`, on 16 November 2026
 ([ADR 0050](../decisions/0050-portable-and-open-source.md)). The second number
 goes up only for releases with something new a user would notice, the third only for fixes
 (`1.0.1`), and the first only for a change of era. Gracil and the changelog write `1.1` and
-`1.0.1`. The zip is named after the version: `Gracil-1.0.0-x64.zip`.
+`1.0.1`. The installer is named after the version, for example `Gracil-1.2.0-setup.exe`.
 
 ## Changelog
 

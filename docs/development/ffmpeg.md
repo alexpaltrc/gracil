@@ -9,7 +9,7 @@ How Gracil finds and drives FFmpeg. Decision records:
 
 `toolchain::find` runs at startup, off the UI thread:
 
-1. The copy in Gracil's zip, the `ffmpeg` folder beside `gracil.exe` (`Origin::Bundled`).
+1. The copy installed with Gracil, the `ffmpeg` folder beside `gracil.exe` (`Origin::Bundled`).
 2. Every folder on `PATH` holding both `ffmpeg.exe` and `ffprobe.exe` (`Origin::System`):
    what a development build uses, since it has no `ffmpeg` folder beside it.
 
@@ -18,9 +18,9 @@ without a usable copy it shows a quiet line asking to download Gracil again.
 
 ## The bundled build
 
-`scripts/ffmpeg.psd1` pins the build that goes in the zip, by the SHA-256 of `ffmpeg.exe` and
+`scripts/ffmpeg.psd1` pins the build that goes in the installer, by the SHA-256 of `ffmpeg.exe` and
 `ffprobe.exe`: BtbN's `N-125875-g5d4d3bdc61-20260731 win64-gpl`, the build Gracil was tested with
-(it has `libvmaf`, NVENC, Quick Sync, AMF, `libx265` and SVT-AV1). `scripts/portable.ps1` refuses
+(it has `libvmaf`, NVENC, Quick Sync, AMF, `libx265` and SVT-AV1). `scripts/stage-installer.ps1` refuses
 any other. To move to a new build, put its `bin` folder first on `PATH` or pass it with
 `-FFmpeg`, run the integration tests with it, and record its name, source commit and hashes in
 `ffmpeg.psd1`, with the address it is downloaded from, which GitHub uses to build a release
@@ -28,7 +28,7 @@ any other. To move to a new build, put its `bin` folder first on `PATH` or pass 
 before this one goes.
 
 **Licensing.** The build is GPL version 3 or later. Gracil runs it as a separate program and does
-not link to it. The zip carries FFmpeg's license and `ffmpeg-source.txt`, which names the build
+not link to it. The installer includes FFmpeg's license and `ffmpeg-source.txt`, which names the build
 and points to FFmpeg's source commit and to the builder's scripts with every library's source.
 
 ## Capabilities

@@ -4,6 +4,8 @@ use super::*;
 
 /// How long Undo stays after Clear.
 const UNDO_FOR: Duration = Duration::from_secs(6);
+/// A scan with no matches briefly takes the status line of an existing batch.
+const EMPTY_SCAN_FOR: Duration = Duration::from_secs(8);
 
 /// A file Clear took off the list, with all Gracil knew of it, kept a moment for Undo.
 pub struct Taken {
@@ -43,9 +45,45 @@ pub(super) async fn choose_files(text: &'static Text) -> Vec<PathBuf> {
         .collect()
 }
 
+pub(super) async fn choose_folders(text: &'static Text) -> Vec<PathBuf> {
+    rfd::AsyncFileDialog::new()
+        .set_title(text.choose_folders)
+        .pick_folders()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|folder| folder.path().to_owned())
+        .collect()
+}
+
 impl Gracil {
-    /// Adds what was asked for, and shows the window when the request wants it. A choice made in
-    /// advance applies to each of its videos, including one already on the list.
+    /// Retries only failed files that can be fixed at the same path, with their original choices.
+    pub(super) fn retry_attention(&mut self) -> Task<Message> {
+        if self.finished().is_none() || self.drawer_section != DrawerSection::Attention {
+            return Task::none();
+        }
+        let mut copies = Vec::new();
+        let mut replacements = Vec::new();
+        let mut ask = Vec::new();
+        for &id in &self.drawer_results.retry {
+            let Some(job) = self.queue.get(id) else {
+                continue;
+            };
+            match self.intents.get(&id) {
+                Some(Choice::SaveCopy) => copies.push(job.path.clone()),
+                Some(Choice::Replace) => replacements.push(job.path.clone()),
+                None => ask.push(job.path.clone()),
+            }
+        }
+        Task::batch([
+            self.look_through(copies, None, Some(Choice::SaveCopy)),
+            self.look_through(replacements, None, Some(Choice::Replace)),
+            self.look_through(ask, None, None),
+        ])
+    }
+
+    /// Adds what was asked for, and shows the window when the request wants it. Each new file
+    /// keeps the choice from this request or the current preference.
     pub(super) fn on_request(&mut self, mut request: Request) -> Task<Message> {
         // File Explorer leaves the choice to **Always** (ADR 0058).
         if request.from_explorer && request.choice.is_none() {
@@ -55,13 +93,14 @@ impl Gracil {
         self.resident |= request.at_startup;
         let show = if request.shows_window() {
             self.show_main()
-        } else if request.choice.is_some()
-            && self.settings.explorer_mini_window
-            && self.main.is_none()
-        {
-            // Compressing from File Explorer: the mini-window shows it happening, unless Gracil's
-            // window already does (spec §56).
-            self.open_mini()
+        } else if request.choice.is_some() && self.settings.explorer_mini_window {
+            // The mini-window shows background work when the main window is out of sight.
+            match self.main {
+                None => self.open_mini(true),
+                Some(id) => window::is_minimized(id).map(move |minimized| {
+                    Message::MainMinimizedForMini(id, minimized == Some(true))
+                }),
+            }
         } else {
             Task::none()
         };
@@ -74,7 +113,11 @@ impl Gracil {
                 early.push(self.make_mini());
             }
         }
-        let gather = self.look_through(request.paths, request.only, request.choice);
+        let gather = self.look_through(
+            request.paths,
+            request.only,
+            request.choice.or(self.settings.always),
+        );
         Task::batch([show, gather].into_iter().chain(early))
     }
 
@@ -108,6 +151,7 @@ impl Gracil {
         if paths.is_empty() {
             return Task::none();
         }
+        self.no_files_found = None;
         self.gathering += 1;
         let stops = self.stops;
         self.looks_started += 1;
@@ -124,7 +168,7 @@ impl Gracil {
         choice: Option<Choice>,
         found: work::Found,
     ) -> Task<Message> {
-        if matches!(found, work::Found::Done) {
+        if matches!(found, work::Found::Done { .. }) {
             self.looks.remove(&look);
         }
         if stops != self.stops {
@@ -135,43 +179,37 @@ impl Gracil {
                         .into_iter()
                         .map(|(path, _)| Unfinished { path, choice }),
                 ),
-                work::Found::Done => self.abandoned = self.abandoned.saturating_sub(1),
+                work::Found::Done { .. } => self.abandoned = self.abandoned.saturating_sub(1),
             }
             return Task::none();
         }
         let files = match found {
             work::Found::Files(files) => files,
-            work::Found::Done => {
+            work::Found::Done { found_files } => {
                 self.gathering = self.gathering.saturating_sub(1);
+                if !found_files && look == self.looks_started {
+                    self.no_files_found = Some(look);
+                }
+                if self.gathering == 0
+                    && !self.queue.is_empty()
+                    && let Some(empty_look) = self.no_files_found
+                {
+                    return after(EMPTY_SCAN_FOR, Message::EmptyScanGone(empty_look));
+                }
                 return Task::none();
             }
         };
         let (paths, bytes): (Vec<PathBuf>, Vec<u64>) = files.into_iter().unzip();
-        let added = self.add(paths.clone());
+        let added = self.add(paths.clone(), choice);
         self.weigh(&paths, &bytes);
-        let Some(choice) = choice else {
-            return added;
-        };
-        // File Explorer's choice goes with each file, found again once it is on the list.
-        let mut tasks = vec![added];
-        let ids: Vec<JobId> = paths
-            .iter()
-            .filter_map(|path| self.queue.find(path).map(|job| job.id))
-            .collect();
-        for id in ids {
-            self.intents.insert(id, choice);
-            if self.is_waiting(id) {
-                tasks.push(self.choose(id, choice));
-            }
-        }
-        Task::batch(tasks)
+        added
     }
 
     /// Adds files to the list, once [`Self::look_through`] found them. A file the list is done
     /// with (put in place, failed, cancelled) leaves it first, so the list never stops a file from
     /// being compressed again (spec §29). One still waiting, running or waiting for a choice stays
     /// as it is.
-    pub(super) fn add(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
+    pub(super) fn add(&mut self, paths: Vec<PathBuf>, choice: Option<Choice>) -> Task<Message> {
         let done_with: HashSet<JobId> = paths
             .iter()
             .filter_map(|path| self.queue.find(path))
@@ -195,7 +233,19 @@ impl Gracil {
             self.offered
                 .retain(|unfinished| !adding.contains(&unfinished.path));
         }
+        let before = self.queue.len();
         let added = self.queue.add(paths);
+        if added > 0 && self.cleared_for_new_batch {
+            // The next batch has started. Undo should not put the previous results into it.
+            self.let_go_cleared();
+        }
+        if let Some(choice) = choice {
+            self.intents.extend(
+                self.queue.jobs()[before..]
+                    .iter()
+                    .map(|job| (job.id, choice)),
+            );
+        }
         if added > 0 && matches!(self.engine, EngineState::Unavailable) {
             self.engine = EngineState::Starting;
             return work::start_engine().map(Message::EngineStarted);
@@ -257,6 +307,12 @@ impl Gracil {
                     path,
                     sizes,
                 };
+                if self.unseen_problem == Some(id) {
+                    self.unseen_problem = None;
+                }
+                if self.problem_in_mini == Some(id) {
+                    self.problem_in_mini = None;
+                }
             }
             Err(Failure::Changed) => {
                 // The result was let go; the original stays as it is now.
@@ -311,7 +367,9 @@ impl Gracil {
 
     /// Clear: everything not being worked on leaves the list, and for a few seconds Undo puts it
     /// back. Results nobody chose for are deleted only once Undo is gone.
-    pub(super) fn clear(&mut self) -> Task<Message> {
+    pub(super) fn clear(&mut self, new_batch: bool) -> Task<Message> {
+        self.no_files_found = None;
+        self.folder_problem = None;
         self.let_go_cleared();
         // All at once: one at a time, a list of thousands took seconds to empty.
         let ids: HashSet<JobId> = self
@@ -326,13 +384,15 @@ impl Gracil {
         if self.queue.is_empty() {
             // The empty window has no list to fold away.
             self.drawer_open = false;
-            self.drawer_folding = false;
+            self.drawer_progress = 0.0;
+            self.drawer_frame = None;
         }
         self.drawer_scroll = DrawerScroll::default();
         if taken.is_empty() {
             return Task::none();
         }
         self.clears += 1;
+        self.cleared_for_new_batch = new_batch;
         self.cleared = Some(taken);
         Task::batch([
             after(UNDO_FOR, Message::UndoGone(self.clears)),
@@ -372,6 +432,7 @@ impl Gracil {
 
     /// Undo is gone: what Clear took off the list is let go for good.
     pub(super) fn let_go_cleared(&mut self) {
+        self.cleared_for_new_batch = false;
         for taken in self.cleared.take().into_iter().flatten() {
             taken.let_go();
         }
@@ -388,10 +449,13 @@ impl Gracil {
             })
     }
 
-    /// Marks a problem the user hasn't seen, when no window is open.
+    /// Keeps background problems in the tray even if the mini-window loses focus.
     pub(super) fn note_problem(&mut self, id: JobId) {
-        if self.main.is_none() && !self.mini_shown {
+        if self.main.is_none() {
             self.unseen_problem = Some(id);
+            if self.mini_shown {
+                self.problem_in_mini = Some(id);
+            }
         }
     }
 }

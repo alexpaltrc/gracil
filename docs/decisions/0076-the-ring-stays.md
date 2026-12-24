@@ -4,6 +4,13 @@
 window and the mini-window to be reviewed and made over where they fell short. Keeps Focus +
 Drawer (spec §31, §79). Changes the look decided in [ADR 0038](0038-a-ring-without-its-track.md),
 [ADR 0039](0039-a-clear-done.md) and [ADR 0056](0056-the-list-unfolds.md).
+Updated by ADRs 0085, 0088, 0091 and [0093](0093-direct-file-actions.md).
+The status row and completion marks are updated by [0094](0094-clear-batch-states-and-paste.md).
+
+*Updated by [ADR 0085](0085-copies-first.md).* The completion button opens the list from the focus.
+
+*Updated by [ADR 0088](0088-window-and-batch-review.md).* The focus follows the drawer's actual
+animated height, and the main window remembers its position.
 
 **Context.** Focus + Drawer held up; how it was drawn did not, in five places.
 

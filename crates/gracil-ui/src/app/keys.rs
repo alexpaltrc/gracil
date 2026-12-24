@@ -11,6 +11,10 @@ pub enum Key {
     PauseResume,
     /// Ctrl+O: chooses files to add.
     ChooseFiles,
+    /// Ctrl+Shift+O: chooses folders to add.
+    ChooseFolders,
+    /// Ctrl+V: adds paths copied from File Explorer.
+    Paste,
     /// Ctrl+Z: puts back what Clear just took off the list, while Undo shows.
     Undo,
     /// Tab: the keyboard's ring moves on to the next control (ADR 0059).
@@ -25,7 +29,11 @@ pub(super) fn key_for(key: &keyboard::Key, modifiers: keyboard::Modifiers) -> Op
     match key.as_ref() {
         keyboard::Key::Named(Named::Escape) => Some(Key::Back),
         keyboard::Key::Named(Named::Space) if modifiers.is_empty() => Some(Key::PauseResume),
+        keyboard::Key::Character("o" | "O") if modifiers.command() && modifiers.shift() => {
+            Some(Key::ChooseFolders)
+        }
         keyboard::Key::Character("o" | "O") if modifiers.command() => Some(Key::ChooseFiles),
+        keyboard::Key::Character("v" | "V") if modifiers.command() => Some(Key::Paste),
         keyboard::Key::Character("z" | "Z") if modifiers.command() => Some(Key::Undo),
         keyboard::Key::Named(Named::Tab) if modifiers.shift() => Some(Key::PreviousControl),
         keyboard::Key::Named(Named::Tab) => Some(Key::NextControl),
@@ -40,7 +48,6 @@ impl Gracil {
         match key {
             Key::Back if self.confirming_exit && !in_mini => {
                 self.confirming_exit = false;
-                self.preparing_to_delete = false;
                 Task::none()
             }
             Key::Back if self.editing_default && !in_mini => {
@@ -68,21 +75,58 @@ impl Gracil {
                 Task::none()
             }
             Key::ChooseFiles if self.confirming_exit => Task::none(),
-            Key::ChooseFiles => Task::perform(choose_files(self.text), Message::FilesChosen),
+            Key::ChooseFiles if in_mini => self.show_main().chain(Task::done(Message::ChooseFiles)),
+            Key::ChooseFiles => Task::done(Message::ChooseFiles),
+            Key::ChooseFolders if self.confirming_exit => Task::none(),
+            Key::ChooseFolders if in_mini => {
+                self.show_main().chain(Task::done(Message::ChooseFolders))
+            }
+            Key::ChooseFolders => Task::done(Message::ChooseFolders),
+            Key::Paste if self.confirming_exit => Task::none(),
+            Key::Paste => {
+                let choice = self.settings.always;
+                Task::perform(async { gracil_windows::copied_paths() }, move |paths| {
+                    Message::FilesChosen(choice, paths)
+                })
+            }
             Key::Undo if self.confirming_exit || in_mini => Task::none(),
             Key::Undo => self.undo_clear(),
             Key::NextControl | Key::PreviousControl => {
                 let scope = if in_mini { Scope::Mini } else { Scope::Main };
-                focus::step(scope, key == Key::NextControl)
+                let list = (!in_mini && self.drawer_open).then_some(crate::view::DRAWER_LIST);
+                focus::step(scope, key == Key::NextControl, list).map(Message::RevealFocusedRow)
             }
         }
     }
 
     /// Closes the list, which folds away before it leaves the window (ADR 0056).
     pub(super) fn close_drawer(&mut self) {
-        if self.drawer_open {
-            self.drawer_open = false;
-            self.drawer_folding = true;
-        }
+        self.drawer_open = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_pickers_have_distinct_shortcuts() {
+        let letter = keyboard::Key::Character("o".into());
+        let ctrl = keyboard::Modifiers::CTRL;
+        assert_eq!(key_for(&letter, ctrl), Some(Key::ChooseFiles));
+        assert_eq!(
+            key_for(&letter, ctrl | keyboard::Modifiers::SHIFT),
+            Some(Key::ChooseFolders)
+        );
+    }
+
+    #[test]
+    fn pasting_files_requires_the_clipboard_shortcut() {
+        let letter = keyboard::Key::Character("v".into());
+        assert_eq!(
+            key_for(&letter, keyboard::Modifiers::CTRL),
+            Some(Key::Paste)
+        );
+        assert_eq!(key_for(&letter, keyboard::Modifiers::empty()), None);
     }
 }

@@ -11,13 +11,45 @@ const CHECKED_UP_TO: usize = 2048;
 /// How the whole list went, once it is done.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Finished {
-    /// The files that came out smaller, added together.
-    pub saved: Sizes,
+    pub copies: Sizes,
+    pub replacements: Sizes,
     pub compressed: usize,
     /// Files that were already about as small as they get.
     pub already: usize,
     /// Files that couldn't be compressed for another reason.
     pub failed: usize,
+}
+
+/// Views of a finished batch. During compression the full queue stays visible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrawerSection {
+    Attention,
+    Saved,
+    Other,
+}
+
+impl DrawerSection {
+    pub const ALL: [Self; 3] = [Self::Attention, Self::Saved, Self::Other];
+
+    fn of(outcome: Option<&Outcome>) -> Self {
+        match outcome {
+            Some(Outcome::Placed { .. }) => Self::Saved,
+            Some(outcome) if outcome.needs_attention() => Self::Attention,
+            _ => Self::Other,
+        }
+    }
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Indexed once per finished batch or removal, not while the list scrolls or animates.
+#[derive(Default)]
+pub(super) struct DrawerResults {
+    counts: Option<[usize; 3]>,
+    groups: [Vec<JobId>; 3],
+    pub(super) retry: Vec<JobId>,
 }
 
 /// How far along the whole list is (see [`Gracil::list_progress`]).
@@ -69,9 +101,6 @@ pub struct Summary {
     pub(super) removable: usize,
     /// This round's work by kind, in bytes (ADR 0069).
     pub(super) work: [Weighed; 2],
-    /// Once the list is done with files that went wrong: the most frequent reason, and whether
-    /// all of them share it (see [`Gracil::common_fault`]).
-    pub(super) common_fault: Option<(Failure, bool)>,
 }
 
 /// The results of the files on the list, by file. Remembers which ones changed, so the
@@ -174,9 +203,10 @@ struct Part {
     removable: bool,
     /// Its sizes, when it came out smaller.
     smaller: Option<Sizes>,
-    placed: Option<Sizes>,
+    placed: Option<(Choice, Sizes)>,
     already: bool,
     failed: bool,
+    attention: bool,
 }
 
 impl Part {
@@ -192,7 +222,7 @@ impl Part {
             removable: can_remove(job, outcome),
             smaller: outcome.and_then(Outcome::sizes),
             placed: match outcome {
-                Some(Outcome::Placed { sizes, .. }) => Some(*sizes),
+                Some(Outcome::Placed { choice, sizes, .. }) => Some((*choice, *sizes)),
                 _ => None,
             },
             already: matches!(
@@ -206,6 +236,7 @@ impl Part {
                 Some(Outcome::Failed(failure))
                     if !matches!(failure, Failure::AsSmallAsItGets | Failure::NotSmaller)
             ),
+            attention: outcome.is_some_and(Outcome::needs_attention),
         }
     }
 
@@ -253,7 +284,13 @@ impl Counts {
         step(&mut self.round_done, part.in_round && finished);
         sizes(&mut self.total.0, part.smaller);
         step(&mut self.total.1, part.smaller.is_some());
-        sizes(&mut self.finished.saved, part.placed);
+        if let Some((choice, placed)) = part.placed {
+            let total = match choice {
+                Choice::SaveCopy => &mut self.finished.copies,
+                Choice::Replace => &mut self.finished.replacements,
+            };
+            sizes(total, Some(placed));
+        }
         step(&mut self.finished.compressed, part.placed.is_some());
         step(&mut self.finished.already, part.already);
         step(&mut self.finished.failed, part.failed);
@@ -287,6 +324,7 @@ pub(super) struct Tally {
     choosing: Arc<BTreeSet<JobId>>,
     replaceable: Arc<BTreeSet<JobId>>,
     finished: BTreeSet<JobId>,
+    attention: BTreeSet<JobId>,
     /// The first file of the round the parts were counted for.
     round_from: Option<JobId>,
 }
@@ -362,6 +400,7 @@ impl Tally {
                 &mut self.video_compressing,
                 &mut self.active,
                 &mut self.finished,
+                &mut self.attention,
             ] {
                 set.remove(&id);
             }
@@ -377,6 +416,7 @@ impl Tally {
             ),
             (&mut self.active, part.is(JobState::is_active)),
             (&mut self.finished, part.is(JobState::is_finished)),
+            (&mut self.attention, part.attention),
         ] {
             if yes {
                 set.insert(id);
@@ -386,35 +426,77 @@ impl Tally {
     }
 }
 
-/// The most frequent reason among `outcomes` that went wrong, not merely already small, and
-/// whether every one of them shares it. A tie goes to the reason counted first.
-fn common_fault<'a>(outcomes: impl Iterator<Item = &'a Outcome>) -> Option<(Failure, bool)> {
-    let mut counts: Vec<(Failure, usize)> = Vec::new();
-    for outcome in outcomes {
-        let Outcome::Failed(failure) = outcome else {
-            continue;
-        };
-        if matches!(failure, Failure::NotSmaller | Failure::AsSmallAsItGets) {
-            continue;
-        }
-        match counts.iter_mut().find(|(known, _)| known == failure) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((*failure, 1)),
-        }
-    }
-    let shared_by_all = counts.len() == 1;
-    let (failure, _) = counts
-        .into_iter()
-        .reduce(|most, next| if next.1 > most.1 { next } else { most })?;
-    Some((failure, shared_by_all))
-}
-
 /// Whether a file can leave the list now: it is not running and not being put in place.
 fn can_remove(job: &Job, outcome: Option<&Outcome>) -> bool {
     job.state.is_removable() && !matches!(outcome, Some(Outcome::Ready { placing: true, .. }))
 }
 
 impl Gracil {
+    pub(super) fn sync_drawer_results(&mut self) -> Task<Message> {
+        let Some(finished) = self.finished() else {
+            if self.drawer_results.counts.is_some() {
+                self.drawer_results = DrawerResults::default();
+                self.drawer_scroll = DrawerScroll::default();
+                return self.drawer_scroll.restore();
+            }
+            return Task::none();
+        };
+        let attention = self.tally.attention.len();
+        let counts = [
+            attention,
+            finished.compressed,
+            self.queue.len() - attention - finished.compressed,
+        ];
+        if self.drawer_results.counts == Some(counts) {
+            return Task::none();
+        }
+        let starting = self.drawer_results.counts.is_none();
+        let mut groups = counts.map(Vec::with_capacity);
+        let mut retry = Vec::new();
+        for job in self.queue.jobs() {
+            let outcome = self.outcomes.get(&job.id);
+            let section = DrawerSection::of(outcome);
+            groups[section.index()].push(job.id);
+            if outcome.is_some_and(Outcome::can_retry) {
+                retry.push(job.id);
+            }
+        }
+        self.drawer_results = DrawerResults {
+            counts: Some(counts),
+            groups,
+            retry,
+        };
+        let show_first_group = starting || counts[self.drawer_section.index()] == 0;
+        if show_first_group {
+            self.drawer_section = DrawerSection::ALL
+                .into_iter()
+                .find(|section| counts[section.index()] > 0)
+                .unwrap_or(DrawerSection::Other);
+        }
+        if self.selected.is_some_and(|id| {
+            self.drawer_rows(self.drawer_section)
+                .is_some_and(|rows| rows.binary_search(&id).is_err())
+        }) {
+            self.selected = None;
+        }
+        if show_first_group {
+            self.drawer_scroll = DrawerScroll::default();
+            self.drawer_scroll.restore()
+        } else {
+            Task::none()
+        }
+    }
+
+    pub fn drawer_rows(&self, section: DrawerSection) -> Option<&[JobId]> {
+        self.drawer_results
+            .counts
+            .map(|_| self.drawer_results.groups[section.index()].as_slice())
+    }
+
+    pub fn retry_count(&self) -> usize {
+        self.drawer_results.retry.len()
+    }
+
     /// Whether `job` is shown with the ring: while it is worked on, and, while paused, while it
     /// waits, so Resume is always at hand.
     pub fn shows_dial(&self, job: &Job) -> bool {
@@ -470,17 +552,12 @@ impl Gracil {
         let finished = (!busy
             && counts.finished.compressed + counts.finished.already + counts.finished.failed > 0)
             .then_some(counts.finished);
-        // Only once the list is done, when little else changes: it goes through the results.
-        let common_fault = finished
-            .filter(|finished| finished.failed > 0)
-            .and_then(|_| common_fault(self.outcomes.values()));
         Summary {
             left: counts.left,
             waiting_to_compress: counts.waiting,
             waiting_for_choice: counts.choosing,
             total: counts.total,
             finished,
-            common_fault,
             working: [&tally.video_compressing, &tally.compressing, &tally.active]
                 .into_iter()
                 .find_map(|set| set.first().copied()),
@@ -682,9 +759,19 @@ impl Gracil {
         self.last_problem = self.selected;
         self.drawer_open = true;
         // The list opens on that file, however far down it is.
+        if let Some(rows) = self.drawer_rows(DrawerSection::Attention) {
+            let index = self.selected.and_then(|id| rows.binary_search(&id).ok());
+            self.drawer_section = DrawerSection::Attention;
+            self.drawer_scroll = index.map_or_else(DrawerScroll::default, |index| {
+                self.drawer_scroll.showing(index, &[], true)
+            });
+            return self.drawer_scroll.restore();
+        }
         match found {
             Some(index) => {
-                self.drawer_scroll = self.drawer_scroll.showing(index);
+                self.drawer_scroll =
+                    self.drawer_scroll
+                        .showing(index, &self.attention_rows(), false);
                 self.drawer_scroll.restore()
             }
             None => Task::none(),
@@ -696,11 +783,9 @@ impl Gracil {
         self.downloading.contains(&id)
     }
 
-    /// Whether the finished list went well, so it is shown with the green middle and the check
-    /// mark: something came out smaller, and Stop set nothing aside in this round of work. Files
-    /// left unfinished from an earlier time don't count against it (ADR 0066).
-    pub fn went_well(&self, finished: &Finished) -> bool {
-        finished.compressed > 0 && !(self.stopped_in_round && !self.offered.is_empty())
+    /// Files left unfinished from an earlier time don't count against a newer batch.
+    pub fn interrupted(&self) -> bool {
+        self.stopped_in_round && (!self.offered.is_empty() || self.abandoned > 0)
     }
 
     /// Whether Gracil rests while the computer cools down, has just woken up or its battery is
@@ -709,10 +794,14 @@ impl Gracil {
         self.breath.resting || self.breath.battery == pace::Battery::VeryLow
     }
 
-    /// Why the files that went wrong did, once the list is done (ADR 0066): the most frequent
-    /// reason, and whether every one of them shares it.
-    pub fn common_fault(&self) -> Option<(Failure, bool)> {
-        self.summary.common_fault
+    /// Row positions for files with inline instructions, in list order.
+    pub fn attention_rows(&self) -> Vec<usize> {
+        let jobs = self.queue.jobs();
+        self.tally
+            .attention
+            .iter()
+            .filter_map(|id| jobs.binary_search_by_key(id, |job| job.id).ok())
+            .collect()
     }
 
     /// Whether `id` failed for a reason worth explaining: not merely already small.
@@ -842,6 +931,12 @@ mod tests {
         assert_eq!(tally.counts.work[0].done, done_in_round(Kind::Video));
         assert_eq!(tally.counts.work[1].done, done_in_round(Kind::Image));
         assert_eq!(tally.counts.finished.compressed, 1);
+        assert_eq!(tally.counts.finished.replacements, sizes(100, 40));
+        assert_eq!(tally.counts.finished.copies, Sizes::default());
+        assert_eq!(
+            tally.attention.iter().copied().collect::<Vec<_>>(),
+            [done[2]]
+        );
         assert_eq!(tally.counts.finished.already, 1);
         assert_eq!(tally.counts.finished.failed, 1);
         assert_eq!(tally.counts.total, (sizes(100, 40), 1));
@@ -862,25 +957,6 @@ mod tests {
         // A file weighed again counts again.
         weights.set(queue.jobs()[20].id, 5000);
         check(&mut tally, &mut queue, &mut outcomes, &mut weights);
-    }
-
-    #[test]
-    fn the_reason_most_files_failed_for_is_found() {
-        let failed = |failure| Outcome::Failed(failure);
-        let same = [
-            failed(Failure::InUse),
-            failed(Failure::NotSmaller),
-            failed(Failure::InUse),
-        ];
-        assert_eq!(common_fault(same.iter()), Some((Failure::InUse, true)));
-        let mixed = [
-            failed(Failure::Gone),
-            failed(Failure::NoRoom),
-            failed(Failure::NoRoom),
-            failed(Failure::AsSmallAsItGets),
-        ];
-        assert_eq!(common_fault(mixed.iter()), Some((Failure::NoRoom, false)));
-        assert_eq!(common_fault([failed(Failure::NotSmaller)].iter()), None);
     }
 
     /// The window's counts over thirty thousand files, kept up to date as each file is got ready

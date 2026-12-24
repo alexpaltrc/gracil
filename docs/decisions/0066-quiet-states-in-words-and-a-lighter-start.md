@@ -3,6 +3,12 @@
 **Status:** Accepted, built (2026-10-14). Decided by the product owner after a review of what the
 window and the tray say in each state, and of what Gracil does while nobody is looking at it. Not
 tried by running Gracil yet (see Consequences).
+Updated by ADRs 0085 and 0087.
+
+*Updated by [ADR 0085](0085-copies-first.md).* The list shows each problem beside its file. The completion summary reports copies and freed space.
+
+*Updated by [ADR 0087](0087-tray-and-result-location.md).* A tray warning survives automatic
+dismissal of the mini-window.
 
 **Context.** The review found states that said nothing or said it only partly, and work done
 sooner or more often than it needed:

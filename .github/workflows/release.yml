@@ -1,6 +1,6 @@
-# Builds the zip of a version on GitHub, from the tagged code alone, on a clean machine
-# (ADR 0079). A pushed tag `vX.Y.Z` ends in a draft release with the zip attached, which the
-# owner publishes; nothing is ever published by itself. Run by hand, it is a trial: the zip is
+# Builds the installer from the tagged code on GitHub (ADRs 0079 and 0086).
+# A pushed tag `vX.Y.Z` ends in a draft release with the installer attached for the owner
+# to publish. Run by hand, it is a trial: the installer is
 # kept with the run and no release is made.
 name: release
 
@@ -31,7 +31,9 @@ jobs:
       # jpegli's JPEG reader is built with SIMD when NASM is there (ADR 0068).
       - name: Install NASM
         run: choco install nasm --no-progress -y
-      # The one build Gracil is tested with; portable.ps1 refuses any other by its hashes.
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      # Staging checks that the FFmpeg files match the pin.
       - name: Fetch the pinned FFmpeg
         shell: pwsh
         run: |
@@ -42,15 +44,15 @@ jobs:
           "FFMPEG=$bin" >> $env:GITHUB_ENV
       # The Rust cache can bring back part of an earlier jpegli folder, which the build script
       # can neither clone into nor build from; jpegli is always built afresh from its pinned commit.
-      - name: Build the zip
+      - name: Build the installer
         shell: pwsh
         run: |
           Remove-Item target/jpegli -Recurse -Force -ErrorAction SilentlyContinue
-          ./scripts/portable.ps1 -FFmpeg $env:FFMPEG
+          ./scripts/installer.ps1 -ReleaseBuild -FFmpeg $env:FFMPEG
       - uses: actions/upload-artifact@v4
         with:
           name: Gracil
-          path: target/portable/Gracil-*.zip
+          path: target/installer/Gracil-*-setup.exe
           if-no-files-found: error
       - name: Draft the release
         if: startsWith(github.ref, 'refs/tags/')
@@ -60,5 +62,5 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           ./scripts/release-notes.ps1 -Version $version | Out-File notes.md -Encoding utf8NoBOM
-          $zip = (Get-ChildItem target/portable/Gracil-*.zip).FullName
-          gh release create $env:GITHUB_REF_NAME $zip --draft --title "Gracil $version" --notes-file notes.md
+          $setup = "target/installer/Gracil-$version-setup.exe"
+          gh release create $env:GITHUB_REF_NAME $setup --draft --title "Gracil $version" --notes-file notes.md

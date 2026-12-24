@@ -7,19 +7,15 @@ works](how-gracil-works.md) explains everything in more depth.*
 
 ## How do I get Gracil?
 
-Download the newest zip from **Releases** on Gracil's page on GitHub, unpack it wherever you like
-(your Programs folder, your Documents, even a USB drive) and open `gracil.exe`. There is nothing
-to install. Gracil needs Windows 11, 64-bit. It is free, and its code is public for anyone to
-read.
+Download and run the `Gracil-<version>-setup.exe` installer from **Releases** on GitHub.
+Gracil is free and open source and requires 64-bit Windows 11.
 
 ## Windows warned me before opening Gracil. Is it safe?
 
-Windows warns about programs it hasn't seen many people use, and Gracil is new and doesn't pay for
-a signing certificate. Choose **More info** and then **Run anyway**. Gracil's code is public on
-GitHub, so anyone can check what it does, and each version's zip is made by GitHub itself from
-that code, not on anyone's own computer.
+Windows can warn about unsigned programs. Gracil's code is public, and GitHub builds its installer
+from the tagged code.
 
-## After unpacking, is Gracil next to the clock right away?
+## After installing, is Gracil next to the clock right away?
 
 Not until you open it once. From then on it also starts by itself every time you sign in to
 Windows, waiting next to the clock without opening a window.
@@ -50,19 +46,9 @@ Explorer's thumbnails often do, for a moment), Gracil keeps trying for about a m
 still can't, it removes the file the next time it starts. You can also delete it yourself: the
 smaller video is already in place.
 
-## Can I move Gracil's folder?
-
-Yes. Gracil keeps everything it needs, its settings and its diary included, in its own folder, so
-they move with it. Open Gracil once from its new place and **Send to** and the start with Windows
-follow it. If you turned on Gracil's own commands in File Explorer's menu, tick **Show Gracil in
-File Explorer's menu…** again from the new place.
-
 ## How do I remove Gracil?
 
-Delete its folder. Gracil keeps nothing anywhere else. To leave Windows exactly as it was, first
-choose **Prepare to delete Gracil** in the menu of its marble next to the clock: it takes Gracil
-out of File Explorer and out of starting with Windows, closes Gracil and shows you its folder,
-ready to delete (if you turned on its own commands in File Explorer's menu, Windows asks you once
-more). If you delete the folder without doing that, nothing breaks: Gracil may still be listed in
-**Send to** or File Explorer's menu, where it does nothing, and Windows forgets the start the
-next time you sign in.
+Use **Settings → Apps → Installed apps → Gracil → Uninstall**. This removes Gracil, its Start
+menu shortcut, **Send to**, and its next sign-in entry. If you enabled Gracil's own File Explorer
+commands, Windows asks for permission to remove them too. Your data folder and preferences stay
+available if you reinstall.

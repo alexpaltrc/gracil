@@ -4,6 +4,7 @@
 [ADR 0071](0071-daily-gracil-outside-the-project.md), [ADR 0073](0073-always-up-to-date.md) and
 item 1 of [ADR 0074](0074-gracils-own-ways.md). Item 4 completed by
 [ADR 0082](0082-gracil-dev-installed.md): Gracil Dev is built and installed.
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** The owner wanted two copies of Gracil: a stable one, used every day with the
 owner's real settings, which changes only with a release, and a Dev copy where every change is

@@ -10,6 +10,7 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+clipboard-win = { version = "5.4.1", features = ["std"] }
 windows.workspace = true
 windows-sys.workspace = true
 

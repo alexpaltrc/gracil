@@ -13,17 +13,12 @@ Gracil is free and private. You don't need an account, and Gracil doesn't need t
 work. Your videos never leave your computer: Gracil sends no videos, file names or usage data
 anywhere.
 
-Gracil is also open source: its code is public on GitHub for anyone to read, and each version's
-zip is made by GitHub itself from that public code, not on anyone's own computer. There is nothing
-to install. Gracil comes as a zip; unpack it wherever you like, even on a USB drive, and open
-`gracil.exe`. Everything it needs comes inside, and it keeps its settings and its diary in a `data`
-folder next to itself, and nowhere else, so they go wherever the folder goes. It also keeps there
-how the last videos of each kind went, so they get ready quicker after it starts again; nothing in
-it is about your files. If Gracil is on a drive it can't write to, it still compresses, it just
-doesn't remember your settings. To remove Gracil, delete its folder (see [Questions and
-answers](faq.md)). If you open Gracil straight from inside its zip, without unpacking it, it says
-so right away, under where to drop files, and asks you to extract it to a folder first, and it
-leaves Windows as it is until you open it from there.
+Gracil is open source. GitHub builds the Windows installer from Gracil's public code. Download
+and run the installer, then open Gracil from Start. Everything it needs comes with it. Gracil
+keeps its settings, log and unfinished list in a `data` folder beside the program.
+The main window remembers where you left it. If that place is no longer on screen, Gracil
+brings the window into view on an available screen.
+
 
 ## English and Spanish
 
@@ -43,7 +38,7 @@ and dark, or pick another accent color, while Gracil is open, Gracil follows rig
 gently instead of flashing. Its windows always open in the right colors from the very first
 moment.
 Every word and every button is chosen to stay easy to read in both, by the usual accessibility
-measure: the buttons for what to do with a finished video are filled, so they stand out clearly.
+measure: the main button on each screen is filled, so it stands out clearly.
 The words on them are white or black, whichever reads better on your accent color, so even a pale
 one stays readable.
 
@@ -55,11 +50,14 @@ you are looking at have a thin outline, so nothing depends on shades of grey. If
 nothing in Gracil moves: the ring, the list and the colors change at once instead of gliding, and
 the marble stays still while Gracil gets ready.
 
+If you change **Text size** in Windows under **Accessibility**, restart Gracil to see its windows and text at the new size.
+
 When what the window shows changes, for example from the work to the finished view, or to the
 question before leaving, the new view rises a little into place as it fades in, in a moment,
 instead of jumping. The ring doesn't start again: it turns from one thing into the next, closing
-when a file is done and filling with green when the list is. What you move, such as the choice
-on the **After each file** line, moves with a little weight: it gathers speed and settles, rather than
+when a file is done and filling with green when the list finishes with saved files and nothing
+to review or resume from that batch. What you move, such as the choice
+on the **New files** line, moves with a little weight: it gathers speed and settles, rather than
 sliding at one pace. While files are dragged over the window, the area they can be dropped on
 lights up softly in your accent color. With **Animation effects** off, everything simply
 appears.
@@ -73,9 +71,13 @@ tile, in black on a light taskbar and in white on a dark one.
 
 ## Adding videos and images
 
-Drop videos or images onto the window, or choose them with **or choose files**. A folder can be
-dropped too: Gracil takes the videos and images inside it. You can add more at any time, even
-while Gracil is working: drop them, or click the **Add** at the bottom right of the window. The
+Drop photos, videos or folders onto the window. You can also use **Choose files** or
+**Choose folders**, or copy them in File Explorer and press **Ctrl+V** in Gracil. The start
+screen tells you what Gracil will do with the originals under your current choice.
+While Gracil looks through folders, you can still choose more files or folders. It tells you
+if it finds no photos or videos. With files already on the list, the message appears below
+the ring. You can also add to a batch using the two icons below the ring while Gracil works or
+while the results list is open. The
 kinds of files Gracil takes are listed under "One format: MP4" (videos) and "Images" (photos and
 pictures) below.
 
@@ -95,7 +97,7 @@ pictures) below.
   you know it is working.
 - The ring stays through everything that happens to a file. When the file is done, the ring
   closes and its middle says how much smaller the file came out, for example **−35%**; when the
-  whole list is done, its middle turns green with a check mark (below). What it stands for is
+  whole list is done, its middle shows how it went (below). What it stands for is
   always written above it, and how it goes, or what you can do next, below it.
 - Click the middle of the ring to pause. It turns into **play** (▶), which resumes the work.
   **Stop all** has its own button in the main window. Pause acts on all files together; while
@@ -109,50 +111,50 @@ pictures) below.
 - Everything works from the keyboard too. **Tab** moves a ring from one button to the next
   (**Shift+Tab** goes back), including pause on the ring and the separate **Stop all** button, and **Enter** or
   **Space** presses the one with the ring. A button with the ring lights up as if you pointed at
-  it, and shows its reminder, when one is available. Buttons you can't use yet are
-  skipped. On the **After each file** line, the arrow keys move the choice. With no ring, **Space** pauses
+  it, and shows its reminder, when one is available. The list scrolls as you tab so you can see
+  the button with the ring. Removing a file from the list clears its keyboard focus.
+  Buttons you can't use yet are skipped. On the **New files** line, the arrow keys move
+  the choice. With no ring, **Space** pauses
   and resumes, **Esc** steps back (from the question before leaving, from a file you picked in the
   list, then closes the list; in the small window next to the clock, it closes it), **Ctrl+O**
-  chooses files and
+  chooses files, **Ctrl+Shift+O** chooses folders, **Ctrl+V** adds files copied in File Explorer, and
   **Ctrl+Z** undoes **Clear**.
 - Screen readers can't read Gracil's window yet. Its name in the taskbar, which is also what the
   marble next to the clock says, always tells how the work goes (see "Closing Gracil" below).
 - The line below the ring shows the number still to compress and the time remaining when known.
-  **View files (2 to save)** opens the list on the first result waiting for a decision.
-  **Add** opens the file picker.
+  **2 to save** opens the list on the first result waiting for a decision.
 - The list shows which files are ready to save, which were replaced or saved as copies, and
-  which failed. Selecting a row shows its full path.
+  which need attention. When a file needs attention, the list shows what to do under that file.
+  Files already small have a plain status. Selecting a row shows its full path.
   With two or more done, a line at its top adds them all up, for example **In all: 3.4 GB →
   2.2 GB, 35% smaller**. Only what is still on the list counts: taking files off it, or
   **Clear**, takes them out of the total. Point at a file's name, in the list or beside the
-  ring, to see where it is: its whole path. While the list is open, its button reads **Hide
-  files**, and the list takes most of the window,
+  ring, to see where it is: its whole path. While the list is open, use the up chevron
+  (**Hide files**) to close it. The list takes most of the window,
   growing with it, and the file above it is shown small: its ring beside its name, with the same
   buttons. The list unfolds gently and folds away when closed, quickly even with tens of
   thousands of files: Gracil only draws the rows you can see. A window too short for the ring in
   its middle shows the file small in the same way.
-- Click a file in **View files** to show it above the list; it stays lit in the list while it
+- Click a file in **Show files** to show it above the list; it stays lit in the list while it
   shows. To go back to the work, click it again, close the list with **Hide files**, or click
   the quiet line under it that names the file being compressed and how far along it is
   (‹ name · 42%). That line appears whenever you are looking at another file while Gracil is
   working or a result waits for you.
-- When the whole list is done (nothing left waiting, being compressed or waiting for your choice),
-  the window says so clearly: the ring stays full, its middle fills with green and a check mark
-  draws itself, and above it, in large letters, is how much room the list saved, for example **130 MB
-  smaller**. If nothing came out smaller, or **Stop** set files aside this time, there is no check
-  mark; files left unfinished from an earlier time don't take it away. When nothing came out
-  smaller, the large line says **Nothing to make
-  smaller** (every file was already compressed) or **Nothing was compressed** (something went
-  wrong). Under it, a quiet line says how the list went, for example **22 files compressed · 4 were
-  already compressed**. Files that couldn't be compressed are counted apart, with a **!**: click it
-  and the list opens on the first of them, with what happened; come back and click it again for
-  the next one. Under the count, a quiet line says why: the reason itself when they all failed for
-  the same one, or the most frequent, for example **Most often: The drive is almost full…**.
-  Below that, **Clear the list** takes
-  you back to the empty window, ready for your next files. Pick a file in **View files** to look at
-  it (while files failed, the **!** is the way into the list); add more files and Gracil gets back
-  to work.
-- The **×** beside a file takes it off the list, and **Clear** empties the list. Neither touches
+- When the whole list is done, the ring stays full. A green check appears if files were
+  saved and none need attention or were set aside with **Stop**. An exclamation mark points to
+  files to review, a stop symbol signals a stopped batch, and an equals sign says the sizes
+  stayed the same. The summary shows how much the copies weigh
+  and how much space replacing originals freed. **Show files** separates **Needs attention**,
+  **Saved** and **Unchanged**. If a file needs attention, the main button says **Review files**
+  and opens that group. After fixing the problem, use **Retry** to run just the files the
+  button counts. A reattempt keeps each file's original saving choice. A moved file or a
+  file that needs a different format has its own instructions.
+  **New batch** returns to the drop screen and briefly offers **Undo** for the last list, until
+  the first new files arrive. To keep the
+  current results, drop more files directly onto the finished view. The ring stays visible
+  while the window tells you when to release the files.
+- The **×** beside a file says **Remove from list** on hover and takes it off the list.
+  **Clear** empties the list. Neither touches
   your original. After **Clear**, a quiet line says **List cleared · Undo** for a few seconds:
   **Undo** (or **Ctrl+Z**) puts every file back where it was, finished results included. Once the
   line is gone, results nobody chose for are deleted, as when you take a file off the list.
@@ -182,7 +184,8 @@ small window next to the clock, which has no room for it.
 
 ## Replace, or keep a copy
 
-When a file is done, Gracil shows how much smaller it became in the middle of its ring (for
+Gracil starts by saving lighter copies beside the originals. It keeps any saving choice you
+already made. If you choose **Ask**, Gracil shows how much smaller it became in the middle of its ring (for
 example **−35%**), its size before and after below it (for example **120 MB → 78 MB**), and two
 buttons:
 
@@ -193,23 +196,29 @@ buttons:
   below).
 
 You decide after seeing the result, so you never trade your original for a file that didn't
-shrink. With two or more files waiting for your choice, the top of the list in **View files**
+shrink. With two or more files waiting for your choice, the top of the list in **Show files**
 shows how many copies you can save and how many originals you can replace. Those buttons apply only to the files counted when you press them.
 
 If you always answer the same way, use the line at the foot of the window, always there, even before
-you add files: **After each file**. Open it to choose **Replace**, **Ask** or **Save copy**. Pick **Replace** or **Save copy** and Gracil does that with every
-file that finishes from then on, without asking. On **Ask**, in the middle, the setting is off
-and Gracil asks each time; that is how it starts. Files already waiting for you keep waiting,
-and if Gracil can't do what you picked for a file (for example replacing would overwrite another
-file), that file waits for you with a **!** that explains why. When you compress from File Explorer,
-the command you clicked decides instead.
+you add files: **New files**. Open it to choose **Replace**, **Ask** or **Save copy**. Gracil
+keeps that choice for each file as you add it. Changing it affects the next files you add.
+On **Ask**, Gracil waits for your decision when the smaller file is ready.
+If Gracil can't do what you picked for a file (for example replacing would overwrite another
+file), that file waits for you with a **!** explaining why and the actions it can take.
+Use the count **To save** below the ring to go to the next file with a choice waiting.
+When you compress from File Explorer, Gracil uses the same **New files** choice.
+
+In **Show files**, use the folder icon (**Show in folder**) on a saved file's row. File Explorer
+opens with the result selected, even if its name or format changed. Rest the pointer over the
+icon briefly to read the saved path. Hover over a file name to read the original path. For a
+selected file, hover over its name above the list.
 
 Once a file is replaced or saved, you can take it straight out of Gracil: press its ring, or its
-row in **View files**, and drag it, the way you drag a file out of File Explorer, into a folder,
+row in **Show files**, and drag it, the way you drag a file out of File Explorer, into a folder,
 a chat or an email. It gets a copy, and the file stays where Gracil put it. When the whole list
-is done, dragging the ring with its check mark takes every file at once.
+is done, dragging the ring takes every saved file at once.
 
-A finished file waits until you choose. If you take it off the list, the smaller version is
+On **Ask**, a finished file waits until you choose. If you take it off the list, the smaller version is
 deleted and your original stays exactly as it was. If you exit Gracil first, Gracil asks before
 leaving, and the file is compressed again the next time you carry on.
 
@@ -232,7 +241,7 @@ To compress video, Gracil relies on **FFmpeg**, the free, open-source tool trust
 industry. It is the gold standard for this kind of work, and Gracil cannot compress anything
 without it.
 
-FFmpeg comes inside Gracil's zip, in its `ffmpeg` folder, so there is nothing to download and Gracil
+The installer includes FFmpeg in Gracil's `ffmpeg` folder, so there is nothing to download and Gracil
 never uses the internet. Its license and where to find its source code are in the `licenses`
 folder.
 
@@ -315,7 +324,7 @@ straining.
   almost full.
 - The window stays quick to answer however long the list is and however long Gracil has been
   working, even with tens of thousands of files and hours of work: pause, stop, **Clear** and
-  **View files** always respond at once. Gracil keeps its counts of the list up to date as each
+  **Show files** always respond at once. Gracil keeps its counts of the list up to date as each
   file changes, instead of going through the whole list again, so a huge list costs the window no
   more than a short one.
 - Gracil keeps an eye on how hot the computer runs, so a long list never cooks it, even with
@@ -523,7 +532,7 @@ makes them smaller, and you choose **Replace** or **Save copy**.
   list's. Adding files while Gracil works makes the parts smaller, so the marble moves back a
   little. While folders are still being looked through, it never reaches the top: more files may
   still come, and it only closes the circle at the real end of the list. The marble next to the
-  clock follows the same circle. If you pick another file in **View files** to look at while Gracil
+  clock follows the same circle. If you pick another file in **Show files** to look at while Gracil
   works, its circle shows just that file. When the whole list is done, the next file you add starts
   a fresh circle.
 
@@ -598,7 +607,7 @@ under **Show more options**, videos and images show **Compress with Gracil**, an
 **Gracil** with **Compress videos and images**, **Compress videos only** and **Compress images
 only**.
 
-What happens next follows the **After each file** line at the foot of Gracil's window, the same for
+What happens next follows the **New files** line at the foot of Gracil's window, the same for
 **Send to** and for Gracil's own commands:
 
 - On **Replace** or **Save copy**: the files are compressed without opening the big window, and
@@ -606,7 +615,7 @@ What happens next follows the **After each file** line at the foot of Gracil's w
 - On **Ask**, in the middle: Gracil's window opens and asks you after each file, just as when
   you drop files on it.
 
-So the words in File Explorer never change; changing the **After each file** line is all it takes.
+So the words in File Explorer never change; changing the **New files** line is all it takes.
 
 For a folder, Gracil compresses every video and image inside it, subfolders included. *Compress
 videos only* leaves the images alone and *Compress images only* leaves the videos alone; **Send
@@ -617,7 +626,7 @@ is large or lives on a network or cloud drive (OneDrive, Filen, a NAS…). The s
 you drop on the window or choose with **Add**, however many files there are. Files join the list
 folder by folder, and compressing starts with the first ones found while Gracil keeps looking; until
 it finds the first, the window says **Looking for videos and images…**, and after that the line
-with **View files** says **looking for more**. Looking only reads the names of the files. On a
+with **Show files** says **looking for more**. Looking only reads the names of the files. On a
 cloud drive, each file is still downloaded when its turn comes to be compressed, and the smaller
 version is uploaded when it is saved, so that part goes as fast as your connection. A file kept
 only online says **Downloading** while it comes down. A large video's download is never mistaken
@@ -634,16 +643,14 @@ A folder brings in only your own files: hidden files and folders, the Recycle Bi
 as system or read-only, are still looked through. A hidden file you add by itself is still taken.
 
 If Gracil is already running, the files join its list. If Gracil wasn't running, it starts for
-that. When the **After each file** line is on **Replace** or **Save copy**, so the big window never opened,
+that. When the **New files** line is on **Replace** or **Save copy**, so the big window never opened,
 it closes by itself once the work is done and every file is in place, as soon as you have closed
 the small window if it opened, and clicked the marble if something went wrong.
 
-Gracil puts itself in **Send to** each time it starts, so after moving its folder, open it once
-from the new place. If you'd rather not have it there, untick **Show Gracil in Send to** in the
-menu of its marble next to the clock; tick it again to bring it back. Gracil's own commands in
-File Explorer's menu stay as they were written: after moving the folder, tick **Show Gracil in
-File Explorer's menu…** again from the new place. Untick it to take them away; Windows asks you
-once more.
+Gracil puts itself in **Send to** each time it starts. If you'd rather not have it there, untick **Show Gracil in Send to** in the
+menu of its marble next to the clock; tick it again to bring it back. To remove Gracil's own commands, untick **Show Gracil in File
+Explorer's menu…**. Windows asks for permission.
+
 
 ## Starting with Windows
 
@@ -656,11 +663,10 @@ deleted, Windows forgets it by itself.
 
 ## Removing Gracil
 
-**Prepare to delete Gracil**, in the menu of its marble next to the clock, takes Gracil out of
-**Send to** and out of starting with Windows, closes it and shows you its folder in File
-Explorer. If you turned on Gracil's own commands in File Explorer's menu, Windows asks you once
-more, so they can go too. Delete that folder, and nothing of Gracil is left. Opening Gracil again
-instead puts **Send to** and the start with Windows back.
+Open **Settings → Apps → Installed apps** and uninstall Gracil. Windows removes the program,
+its Start menu shortcut, **Send to**, and its next sign-in entry. If you turned on Gracil's own
+commands in File Explorer, Windows asks for permission to remove them too. Gracil's data and
+preferences are kept for a future installation.
 
 ## Closing Gracil
 
@@ -682,35 +688,29 @@ a longer list **Gracil · compressing 42% · about 20 min left** (see "How long 
 the work starts moving it says **Gracil · getting ready**, or **Gracil · downloading** for a file
 kept only online; while results wait for you and nothing else goes on, **Gracil · 2 files waiting
 for you**; while a low battery holds the work, **Gracil · low battery, waiting**; once the list is
-done, **Gracil · done, 130 MB smaller** (or **Gracil · done**); and for the warning color,
+done, **Gracil · done · 28 MB in copies** (or **Gracil · done**); and for the warning color,
 **Gracil · click to see what happened**. Right-click the marble for its menu: **Open
 Gracil**; then the settings, **Start with Windows**, **Show Gracil in Send to**, **Show Gracil in
-File Explorer's menu…** and **Show mini-window when compressing from File Explorer**; then **Prepare
-to delete Gracil** and **Exit**.
+File Explorer's menu…** and **Show mini-window when compressing from File Explorer**; then **Exit**.
 
 Click the marble and a small window, the mini-window, opens at once, right next to it, wherever
 your taskbar is. It
 shows the file being compressed and how far along it is; click the middle of its circle to pause or
 carry on (stopping is only in the big window, where it is clear what stops). When a file is done, it
 shows how much smaller it became with **Replace** and **Save copy**, so you can choose right there
-without opening the big window (unless **After each file** already chose for you). If more files finish while
-another is compressing, its pending-results button opens the main list, and it shows the next result when
-the work is done. It also tells you how many more files are still to compress, for example **3 more
-to compress**, and, once one is placed, where it went. If a file couldn't be compressed, click the
-small "!" beside it and the big window opens on that file, with the reason written out. When the
-whole list is done, it says so as the big window does: the ring with its green check mark, how
-much room was saved, how the list went
-and, with a "!" that opens the big window on the first of them, how many files couldn't be
-compressed. You can drop more files or folders on it. It
-stays open while you do other things. Close it with **×** or by clicking the marble again.
-**Open Gracil** brings the main window forward and hides the mini-window. When Gracil started with Windows, the mini-window
+without opening the big window (unless **New files** already chose for you). When several results need a choice, **Open Gracil** takes you to them. The small window shows
+how the batch went and the size of its copies or the space freed by replacement. You can drop more files or folders on it. It
+closes when you switch to another window, and compression carries on. You can also close it
+with **×**, **Esc**, or by clicking the marble again.
+**Open Gracil** hides the mini-window and brings the main window forward, even if you minimized it. When Gracil started with Windows, the mini-window
 is only made the first time you point at the marble, so a Gracil waiting next to the clock all day
 costs as little as it can.
 
-When you compress from File Explorer, the mini-window opens by itself so you can see the
-work happen. If you'd rather it didn't, right-click the marble and untick **Show mini-window when
-compressing from File Explorer**. Gracil remembers your choice, and it never changes how files
-are compressed.
+File Explorer can compress files in the background. To have the mini-window open when the main
+window is closed or minimized, right-click the marble and tick **Show mini-window when compressing
+from File Explorer**. The preview goes away after a few seconds unless you click into it. New
+installations leave this off. Gracil remembers your choice, and it never changes how files are
+compressed.
 
 **Exit** is how you quit Gracil. If nothing is compressing, waiting or waiting for your choice, and
 no folder is still being looked through, Gracil quits straight away. Otherwise it first asks, and
@@ -732,9 +732,9 @@ writes down the files that were left at once and stops its work, so you can carr
 
 If Gracil closes before its list is done, because you chose **Exit** while it worked, because
 something made it stop suddenly or because the computer was turned off, it remembers which files
-were left. The next time you open its window, a quiet line says so, for example **12 files were
-left unfinished**, with **Continue** to put them back on the list and carry on, and **×** to not
-continue with them; they stay as they are. Folders Gracil was still looking through are looked
+were left. Next time, **Resume · 12 unfinished files** puts them back on the list. It is the
+main action when the window has no other batch. You can pick new files or use **×** to
+dismiss the unfinished list and leave those files as they are. Folders Gracil was still looking through are looked
 through again. Files that were being compressed start again from their beginning; files already done
 aren't done again, except perhaps the last few before a sudden stop. Finished videos you
 hadn't chosen for count as unfinished, since they are deleted when Gracil closes. If you used

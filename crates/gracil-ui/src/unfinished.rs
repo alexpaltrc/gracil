@@ -1,7 +1,7 @@
 //! The files left unfinished, kept so that after Gracil closes in the middle of its work (Exit
 //! while working, a crash, the computer shutting down) it can offer to carry on with them the next
 //! time it opens (ADR 0042). They are kept in `unfinished.txt` in Gracil's data folder, one per
-//! line, with the choice File Explorer made for it, if any, before a tab: `replace`, `copy` or
+//! line, with the choice captured when the file was added, if any, before a tab: `replace`, `copy` or
 //! nothing. Like the logs, the list never leaves the computer.
 
 use std::fs;
@@ -22,7 +22,7 @@ const FILE: &str = "unfinished.txt";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unfinished {
     pub path: PathBuf,
-    /// What File Explorer asked to do with the result, if it asked.
+    /// What to do with the result. An absent choice waits for the user.
     pub choice: Option<Choice>,
 }
 

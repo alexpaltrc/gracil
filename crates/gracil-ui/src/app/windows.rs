@@ -3,6 +3,14 @@
 
 use super::*;
 
+const POSITION_FILE: &str = "window.txt";
+
+pub(super) fn read_main_position() -> Option<(i32, i32)> {
+    let saved = std::fs::read_to_string(crate::data::file(POSITION_FILE)?).ok()?;
+    let (x, y) = saved.trim().split_once(' ')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
 /// Frames a new window starts before it comes into view: by the last, the first ones are drawn.
 const FRAMES_BEFORE_REVEAL: u8 = 3;
 
@@ -17,7 +25,10 @@ const SETTLE_AFTER_FIRST_FRAME: Duration = Duration::from_millis(50);
 const REVEAL_AT_THE_LATEST: Duration = Duration::from_secs(3);
 
 /// The mini-window's size, in logical pixels.
-const MINI_SIZE: Size = Size::new(340.0, 108.0);
+const MINI_SIZE: Size = Size::new(326.0, 116.0);
+
+/// How long the unengaged File Explorer preview stays on screen.
+const MINI_PREVIEW_FOR: Duration = Duration::from_secs(8);
 
 /// How long after starting the mini-window is made, hidden, for the first click on the tray icon:
 /// late enough not to slow a main window opening at start.
@@ -59,7 +70,7 @@ impl Gracil {
     /// Counts a drawn frame of a window waiting out of sight, and shows it once it has drawn
     /// enough.
     pub(super) fn on_frame(&mut self, id: window::Id) -> Task<Message> {
-        let Some((_, frames, _)) = self.revealing.get_mut(&id) else {
+        let Some((_, frames)) = self.revealing.get_mut(&id) else {
             return Task::none();
         };
         *frames += 1;
@@ -72,15 +83,18 @@ impl Gracil {
 
     /// Opens the mini-window next to the tray icon (spec §55). It is shown out of sight, and put
     /// in place only once it has drawn itself, so it never appears white or somewhere else first.
-    pub(super) fn open_mini(&mut self) -> Task<Message> {
+    pub(super) fn open_mini(&mut self, automatic: bool) -> Task<Message> {
         // It opens on whatever went wrong.
-        if let Some(id) = self.unseen_problem.take() {
-            self.problem_in_mini = Some(id);
-        }
+        self.problem_in_mini = self.unseen_problem;
         if self.mini_shown {
-            return self.mini.map_or_else(Task::none, window::gain_focus);
+            return if automatic {
+                Task::none()
+            } else {
+                self.mini.map_or_else(Task::none, window::gain_focus)
+            };
         }
         self.mini_shown = true;
+        self.mini_preview = automatic.then(Instant::now);
         match (self.mini, self.mini_handle) {
             // Kept from last time: only shown again.
             (Some(id), Some(handle)) => self.show_mini(id, handle),
@@ -133,8 +147,18 @@ impl Gracil {
             .chain(Task::done(Message::MiniShown(handle)))
     }
 
-    /// Hides the mini-window; it is kept for the next time.
+    /// Explicitly closes the mini-window and dismisses the warning it showed.
     pub(super) fn close_mini(&mut self) -> Task<Message> {
+        if self.mini_shown && self.unseen_problem == self.problem_in_mini {
+            self.unseen_problem = None;
+        }
+        self.hide_mini()
+    }
+
+    /// Hides the mini-window without clearing the tray's warning.
+    pub(super) fn hide_mini(&mut self) -> Task<Message> {
+        self.mini_blurred = None;
+        self.mini_preview = None;
         self.problem_in_mini = None;
         if !std::mem::take(&mut self.mini_shown) {
             return Task::none();
@@ -166,7 +190,7 @@ impl Gracil {
 
     /// Hides the always-on-top mini-window before opening or restoring the main window.
     pub(super) fn show_main(&mut self) -> Task<Message> {
-        let hide_mini = self.close_mini();
+        let hide_mini = self.hide_mini();
         hide_mini.chain(self.open_or_restore_main())
     }
 
@@ -178,7 +202,7 @@ impl Gracil {
         }
         let (id, open) = window::open(window::Settings {
             size: crate::view::WINDOW,
-            min_size: Some(Size::new(360.0, 340.0)),
+            min_size: Some(crate::view::MIN_WINDOW * self.text_scale),
             visible: false,
             exit_on_close_request: false,
             ..window::Settings::default()
@@ -193,28 +217,49 @@ impl Gracil {
     /// appears white first (`gracil_windows::park`). If it can't be moved aside it is simply shown.
     pub(super) fn reveal(&mut self, id: window::Id, handle: u64) -> Task<Message> {
         let show = window::set_mode::<Message>(id, window::Mode::Windowed);
-        let home = match gracil_windows::park(handle) {
-            Ok(home) => home,
-            Err(error) => {
-                warn!(%error, "could not move a new window aside");
-                return show.chain(self.in_view(id));
-            }
-        };
-        self.revealing.insert(id, (handle, 0, home));
+        if let Err(error) = gracil_windows::park(handle) {
+            warn!(%error, "could not move a new window aside");
+            return show.chain(self.in_view(id));
+        }
+        self.revealing.insert(id, (handle, 0));
         Task::batch([show, after(REVEAL_AT_THE_LATEST, Message::Reveal(id))])
     }
 
     pub(super) fn bring_into_view(&mut self, id: window::Id) -> Task<Message> {
-        let Some((handle, _, home)) = self.revealing.remove(&id) else {
+        let Some((handle, _)) = self.revealing.remove(&id) else {
             return Task::none();
         };
         if self.mini == Some(id) {
             // Placed again: the screen's scale may have changed its size meanwhile.
             self.place_mini(handle);
-        } else if let Err(error) = gracil_windows::unpark(handle, home) {
+        } else if let Err(error) = gracil_windows::place_main(handle, self.main_position) {
             warn!(%error, "could not bring a new window into view");
         }
         self.in_view(id)
+    }
+
+    /// Saves the last normal position, leaving it alone while the window is parked or minimized.
+    pub(super) fn remember_main_position(&mut self) {
+        self.main_moved = None;
+        let Some(id) = self.main else { return };
+        if self.revealing.contains_key(&id) {
+            return;
+        }
+        let Some(handle) = self.main_handle else {
+            return;
+        };
+        let Ok(Some((x, y))) = gracil_windows::main_position(handle) else {
+            return;
+        };
+        if self.main_position == Some((x, y)) {
+            return;
+        }
+        self.main_position = Some((x, y));
+        if let Some(path) = crate::data::file(POSITION_FILE)
+            && let Err(error) = crate::data::write_whole(&path, &format!("{x} {y}\n"))
+        {
+            warn!(%error, "could not remember the main window position");
+        }
     }
 
     /// A window is in view. Once the main window is, Gracil finds out what the computer can do,
@@ -223,8 +268,10 @@ impl Gracil {
     fn in_view(&mut self, id: window::Id) -> Task<Message> {
         if self.main == Some(id) {
             window::gain_focus(id).chain(self.start_engine())
+        } else if let Some(preview) = self.mini_preview {
+            after(MINI_PREVIEW_FOR, Message::DismissMiniPreview(preview))
         } else {
-            Task::none()
+            window::gain_focus(id)
         }
     }
 
@@ -252,7 +299,7 @@ impl Gracil {
             Some(_) if self.paused => TrayState::Paused,
             // Steps of 1/40 are plenty for a ring 16 pixels wide.
             Some(done) => TrayState::Processing((done * 40.0).floor() / 40.0),
-            None if self.unseen_problem.is_some() => TrayState::Error,
+            None if !self.mini_shown && self.unseen_problem.is_some() => TrayState::Error,
             None => TrayState::Idle,
         };
         // The tip shows whole percentages, so it follows the work more finely than the picture.
@@ -282,9 +329,10 @@ impl Gracil {
             _ if self.left() > 0 && matches!(self.engine, EngineState::Starting) => {
                 text.tray_getting_ready.to_owned()
             }
-            _ => match self.finished() {
-                Some(finished) => text.tray_done(&finished),
-                None => text.tray_tip(state),
+            _ => match (self.finished(), self.interrupted()) {
+                (Some(finished), interrupted) => text.tray_done(&finished, interrupted),
+                (None, true) => text.tray_done(&Finished::default(), true),
+                (None, false) => text.tray_tip(state),
             },
         };
         // Gracil Dev says so, in its window's title and beside its tray icon, since it runs next

@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-10-05); item 4 replaced by item 5 of
 [ADR 0054](0054-wholly-portable.md). Changes [0008](0008-ffmpeg-detected-or-provisioned.md) and
 [0050](0050-portable-and-open-source.md).
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** Before the first public release on GitHub, the product owner asked for everything
 tied to the Microsoft Store, and everything else no longer needed, to be removed from the

@@ -1,5 +1,5 @@
 # Writes the licenses of every Rust library built into gracil.exe to one
-# text file, for the zip's licenses folder (ADR 0054). Called by portable.ps1.
+# text file, for the installer's licenses folder. Called by stage-installer.ps1.
 #
 #   scripts/licenses.ps1 -Out <file>
 #

@@ -2,6 +2,7 @@
 
 **Status:** Accepted, built (2026-10-15). Decided by the product owner. Changes item 3 of
 [ADR 0065](0065-speed.md), which kept the hints in memory only and never on disk.
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** Each search for a video's level starts from the level the last video of the same
 kind needed (ADR 0065, item 3), or from a guess from bits per pixel (ADR 0067). In memory only,

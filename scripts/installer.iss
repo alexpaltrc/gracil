@@ -65,9 +65,37 @@ Name: "{userprograms}\{#Name}"; Filename: "{app}\gracil.exe"
 Filename: "{app}\gracil.exe"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
-; What Gracil itself put in Windows (ADR 0054): Send to's shortcut. Starting with Windows is a
-; RunOnce value below; the main menu, written by an administrator, Gracil takes out itself.
+; Send to and the RunOnce value below belong to this edition of Gracil.
 Type: files; Name: "{usersendto}\{#Name}.lnk"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\RunOnce"; ValueType: none; ValueName: "{#Name}"; Flags: uninsdeletevalue dontcreatekey
+
+[CustomMessages]
+en.ExplorerCleanupFailed=Windows did not remove Gracil's File Explorer commands. To remove them, reinstall this edition and turn off its File Explorer menu from the tray before uninstalling again.
+es.ExplorerCleanupFailed=Windows no quitó los comandos de Gracil del Explorador. Para quitarlos, reinstala esta edición y desactiva su menú del Explorador desde la bandeja antes de desinstalarla.
+
+[Code]
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  ProgramPath, MenuOwner: String;
+  ResultCode: Integer;
+begin
+  if Step <> usUninstall then
+    Exit;
+
+  ProgramPath := ExpandConstant('{app}\gracil.exe');
+  { Match the owner recorded by gracil-windows before asking for administrator rights. }
+  if not RegQueryStringValue(HKLM64, 'Software\Classes\Directory\shell\{#Name}',
+    'GracilProgram', MenuOwner) then
+    Exit;
+  if CompareText(ProgramPath, MenuOwner) <> 0 then
+    Exit;
+
+  if not ShellExec('runas', ProgramPath, '--remove-main-menu', '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+  begin
+    Log('File Explorer menu cleanup failed: ' + IntToStr(ResultCode));
+    SuppressibleMsgBox(CustomMessage('ExplorerCleanupFailed'), mbInformation, MB_OK, IDOK);
+  end;
+end;

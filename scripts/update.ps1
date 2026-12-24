@@ -41,7 +41,7 @@ if (-not $NoPull) {
 }
 
 # The pinned FFmpeg comes from an installed Gracil, which already holds it, else from PATH;
-# portable.ps1 checks it is the pinned build either way.
+# stage-installer.ps1 checks it is the pinned build either way.
 $arguments = @('-Dev')
 $ffmpeg = @((Join-Path $dev 'ffmpeg'), (Join-Path $programs 'Gracil\ffmpeg')) |
     Where-Object { Test-Path -LiteralPath (Join-Path $_ 'ffmpeg.exe') } | Select-Object -First 1
@@ -59,7 +59,7 @@ if ($LASTEXITCODE -ne 0 -or -not $setup -or -not (Test-Path -LiteralPath $setup)
 
 # The installer closes Gracil Dev if it is open, replaces it and keeps its data.
 Write-Host 'Instalando Gracil Dev...'
-$install = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+$install = Start-Process -FilePath $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
 if ($install.ExitCode -ne 0) {
     Finish $false "No se actualizó: el instalador de Gracil Dev terminó con el código $($install.ExitCode). Pídele a Claude que lo revise."
 }

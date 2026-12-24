@@ -218,10 +218,10 @@ pub fn add_main_menu(menu: &ExplorerMenu) -> io::Result<()> {
 /// Takes Gracil's main menu away; `extensions` are the file types it was written for. Takes an
 /// administrator.
 pub fn remove_main_menu(extensions: &[&str]) -> io::Result<()> {
-    delete_tree(HKEY_LOCAL_MACHINE, FOLDER_VERB_KEY)?;
     for extension in extensions {
         delete_tree(HKEY_LOCAL_MACHINE, &file_verb_key(extension))?;
     }
+    delete_tree(HKEY_LOCAL_MACHINE, FOLDER_VERB_KEY)?;
     associations_changed();
     Ok(())
 }

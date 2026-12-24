@@ -71,7 +71,21 @@ pub fn accent() -> Option<Accent> {
 }
 
 fn personalize(name: &str) -> Option<bool> {
-    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    dword(
+        r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        name,
+    )
+    .map(|value| value != 0)
+}
+
+/// The percentage selected under Accessibility → Text size, apart from display scaling.
+pub fn text_scale() -> f32 {
+    let percent = dword(r"Software\Microsoft\Accessibility", "TextScaleFactor").unwrap_or(100);
+    percent.clamp(100, 225) as f32 / 100.0
+}
+
+fn dword(key: &str, name: &str) -> Option<u32> {
+    let key = wide(key);
     let value = wide(name);
     let mut data: u32 = 0;
     let mut size = size_of::<u32>() as u32;
@@ -89,7 +103,7 @@ fn personalize(name: &str) -> Option<bool> {
             &mut size,
         )
     };
-    (status == 0).then_some(data != 0)
+    (status == 0).then_some(data)
 }
 
 /// Whether Windows' "Animation effects" setting is on. Assumed on if it can't be read, as it is

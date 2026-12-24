@@ -3,6 +3,11 @@
 **Status:** Accepted, built (2026-10-05). Asked for by the product owner. Amends
 [0025](0025-always-replace-or-copy.md), [0039](0039-a-clear-done.md) and spec §40.1, §49, §54.1
 and §55.
+Updated by ADRs 0085 and [0093](0093-direct-file-actions.md).
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
+Batch marks and paste are updated by [0094](0094-clear-batch-states-and-paste.md).
+
+*Updated by [ADR 0085](0085-copies-first.md).* Already-small files have a plain status.
 
 **Changed** by [ADR 0058](0058-explorer-send-to-and-main-menu.md) (2026-10-07): in the tray menu
 (item 12), **Show Gracil in Send to** and **Show Gracil in File Explorer's menu…** take the place

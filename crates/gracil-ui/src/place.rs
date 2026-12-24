@@ -116,45 +116,14 @@ pub fn write_main_menu(on: bool) -> bool {
     let written = if on {
         let menu = explorer::menu(program, Text::get(Language::detect()));
         gracil_windows::add_main_menu(&menu)
-    } else {
+    } else if gracil_windows::main_menu_program().as_ref() == Some(&program) {
         gracil_windows::remove_main_menu(&explorer::extensions())
+    } else {
+        Ok(())
     };
     written
         .inspect_err(|error| warn!(%error, on, "File Explorer's main menu not written"))
         .is_ok()
-}
-
-/// Readies Gracil's folder to be deleted (ADR 0054): takes Gracil out of File Explorer and out
-/// of starting with Windows, so deleting the folder leaves nothing, then shows the folder in File
-/// Explorer, picked. Done before returning, since Gracil exits right after.
-pub fn prepare_to_delete() {
-    let Some(program) = whole_folder() else {
-        return;
-    };
-    if let Err(error) = gracil_windows::stop_starting_with_windows() {
-        warn!(%error, "start with Windows not removed");
-    }
-    if let Err(error) = gracil_windows::remove_from_send_to() {
-        warn!(%error, "Send to not removed");
-    }
-    if main_menu_is_ours() {
-        // Windows asks for permission once more; saying no leaves the menu, which then simply
-        // finds no Gracil.
-        if let Err(error) = gracil_windows::run_as_administrator(&program, REMOVE_MAIN_MENU) {
-            warn!(%error, "File Explorer's main menu not removed");
-        }
-    }
-    remove_former_menus();
-    info!("Gracil taken out of Windows");
-    if let Some(folder) = program.parent() {
-        use std::os::windows::process::CommandExt;
-        let shown = std::process::Command::new("explorer.exe")
-            .raw_arg(format!("/select,\"{}\"", folder.display()))
-            .spawn();
-        if let Err(error) = shown {
-            warn!(%error, "Gracil's folder not shown");
-        }
-    }
 }
 
 /// Clears what the menus Gracil had before ADR 0058 left: keys for the current user only, which

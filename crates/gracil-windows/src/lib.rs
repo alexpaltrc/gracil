@@ -26,8 +26,8 @@ mod quiet;
 mod theme;
 mod tray;
 
-pub use appear::{park, unpark, wait_for_screen};
-pub use carry::{Carried, carry_out};
+pub use appear::{main_position, park, place_main, wait_for_screen};
+pub use carry::{Carried, carry_out, copied_paths, show_in_folder};
 pub use drawing::draw_with_direct3d;
 pub use flyout::place_near_tray;
 pub use heat::{Card, GraphicsHeat, Heat, Thermometer};
@@ -47,7 +47,7 @@ pub use quiet::{
     Power, free_memory, free_space, idle_for, on_sleep, own_memory, person_busy, power,
     saving_energy, total_memory, volume_of, work_in_background, work_quietly,
 };
-pub use theme::{Accent, Contrast, accent, animations, contrast, light_apps};
+pub use theme::{Accent, Contrast, accent, animations, contrast, light_apps, text_scale};
 pub use tray::{Tray, TrayEvent, TrayMenu, TrayState};
 
 use std::ffi::OsStr;

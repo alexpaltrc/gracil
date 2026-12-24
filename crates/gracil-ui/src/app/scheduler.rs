@@ -238,8 +238,8 @@ impl Gracil {
                 self.outcomes.insert(id, outcome);
                 self.running.remove(&id);
                 self.prepared.remove(&id);
-                // File Explorer's choice first; otherwise the "Always" setting (ADR 0025).
-                let intent = self.intents.remove(&id).or(self.settings.always);
+                // This job keeps the saving choice it received when it entered the list.
+                let intent = self.intents.get(&id).copied();
                 let place = match intent {
                     Some(choice) => self.choose(id, choice),
                     None => Task::none(),

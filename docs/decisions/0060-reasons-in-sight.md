@@ -2,6 +2,9 @@
 
 **Status:** Accepted, built (2026-10-07). From the 1.0 review. Changes item 1 of
 [0025](0025-always-replace-or-copy.md) and the "hover to explain" of spec §2.3.
+Updated by ADR 0085.
+
+*Updated by [ADR 0085](0085-copies-first.md).* The list puts instructions under each affected file and marks only issues that need attention.
 
 **Context.** When a file couldn't be compressed, or was already as small as it gets, a small "!"
 sat beside its status and the reason only appeared while the pointer rested on it. Someone using

@@ -182,6 +182,33 @@ pub enum Outcome {
 }
 
 impl Outcome {
+    /// A problem the user can address and try again from the same path.
+    pub fn can_retry(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed(
+                Failure::Unreadable
+                    | Failure::CouldNotCompress
+                    | Failure::CouldNotSave
+                    | Failure::CouldNotPlace
+                    | Failure::InUse
+                    | Failure::NoEncoder
+                    | Failure::NoRoom
+                    | Failure::TooLarge
+            )
+        )
+    }
+
+    /// Whether the list should give this result extra room for an instruction.
+    pub fn needs_attention(&self) -> bool {
+        match self {
+            Self::Ready { problem, .. } => problem.is_some(),
+            Self::Failed(Failure::AsSmallAsItGets | Failure::NotSmaller) => false,
+            Self::Failed(_) => true,
+            Self::Placed { .. } | Self::Cancelled => false,
+        }
+    }
+
     /// Compressed, and waiting for the user to choose replace or copy.
     pub fn is_waiting(&self) -> bool {
         matches!(self, Self::Ready { placing: false, .. })
@@ -380,20 +407,22 @@ pub enum Found {
     /// (ADR 0069).
     Files(Vec<(PathBuf, u64)>),
     /// Everything has been looked through.
-    Done,
+    Done { found_files: bool },
 }
 
 /// Looks through `paths` away from the window, which a slow folder (on a network or cloud drive)
 /// would otherwise freeze, handing over each folder's files as soon as they are known.
 pub fn gather(paths: Vec<PathBuf>, only: Option<Kind>) -> Task<Found> {
     on_thread(
-        || Found::Done,
+        || Found::Done { found_files: false },
         move |mut sender: Sender<Found>| {
             wait_for_sweep_if_missing(&paths);
+            let mut found_files = false;
             media::gather_each(paths, only, &mut |files| {
+                found_files |= !files.is_empty();
                 let _ = block_on(sender.send(Found::Files(files)));
             });
-            let _ = block_on(sender.send(Found::Done));
+            let _ = block_on(sender.send(Found::Done { found_files }));
         },
     )
 }
@@ -1004,6 +1033,31 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn retry_excludes_results_and_files_that_need_to_be_added_again() {
+        assert!(Outcome::Failed(Failure::Unreadable).can_retry());
+        assert!(Outcome::Failed(Failure::NoRoom).can_retry());
+        for failure in [
+            Failure::NotSmaller,
+            Failure::AsSmallAsItGets,
+            Failure::Gone,
+            Failure::Changed,
+            Failure::Animated,
+            Failure::Hdr,
+        ] {
+            assert!(!Outcome::Failed(failure).can_retry(), "{failure:?}");
+        }
+        assert!(!Outcome::Cancelled.can_retry());
+        assert!(
+            !Outcome::Placed {
+                path: PathBuf::from("photo.jpg"),
+                choice: Choice::Replace,
+                sizes: Sizes::default(),
+            }
+            .can_retry()
+        );
+    }
 
     #[test]
     fn each_drive_gets_its_own_placer() {

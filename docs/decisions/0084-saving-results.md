@@ -1,6 +1,11 @@
 # 0084 — Make the scope of saving visible
 
-**Status:** Implemented. Native visual verification pending.
+**Status:** Implemented and updated by ADRs 0085, 0088 and [0093](0093-direct-file-actions.md).
+
+*Updated by [ADR 0085](0085-copies-first.md).* Save copy is the initial choice and the mini-window uses one Open Gracil link.
+
+*Updated by [ADR 0088](0088-window-and-batch-review.md).* The default applies to newly added
+files. Each queued file keeps its original choice.
 
 A choice can affect one result, the eligible results currently in the list, or files that
 finish later. The main card names the original and puts Save copy first. Each batch button

@@ -56,10 +56,11 @@ mod windows;
 
 use keys::{Key, key_for};
 use leaving::Kept;
-use list::choose_files;
+use list::{choose_files, choose_folders};
 use look::{chosen_mode, windows_accent, windows_contrast};
+pub use summary::DrawerSection;
 pub use summary::Finished;
-use summary::{Outcomes, Summary, Tally, Weights};
+use summary::{DrawerResults, Outcomes, Summary, Tally, Weights};
 use windows::{dismiss, give_icon};
 
 pub struct Gracil {
@@ -70,17 +71,21 @@ pub struct Gracil {
     pub hovering: Option<window::Id>,
     pub editing_default: bool,
     pub drawer_open: bool,
-    /// The list was closed and is still folding away (ADR 0056).
-    pub drawer_folding: bool,
+    pub drawer_progress: f32,
+    drawer_frame: Option<Instant>,
+    pub drawer_section: DrawerSection,
+    drawer_results: DrawerResults,
     /// How far down the list is scrolled and how tall its visible part is, so only the rows in
     /// sight are built (spec §77.3).
     pub drawer_scroll: DrawerScroll,
     /// What the last Clear took off the list, while Undo can still put it back.
     pub cleared: Option<Vec<list::Taken>>,
+    pub cleared_for_new_batch: bool,
     /// How many times Clear was pressed, so only the last one's Undo goes away on time.
     clears: u64,
     /// The video the user picked in the drawer to look at, if any.
     pub selected: Option<JobId>,
+    pub folder_problem: Option<JobId>,
     /// The last video put in place, so the window stays on it once nothing else needs a choice.
     last_placed: Option<JobId>,
     /// The interface's words, in the Windows display language.
@@ -115,6 +120,9 @@ pub struct Gracil {
     /// How large the main window is inside, in logical pixels, so its view can lay itself out to
     /// fit (ADR 0076).
     pub main_size: Size,
+    main_position: Option<(i32, i32)>,
+    main_moved: Option<Instant>,
+    pub text_scale: f32,
     /// Whether the main window was ever shown. A Gracil started only for background work leaves
     /// on its own once that work is done (spec §53).
     window_shown: bool,
@@ -123,14 +131,16 @@ pub struct Gracil {
     /// Whether Gracil was started with Windows. It then stays in the tray for the whole session
     /// instead of leaving when background work is done (ADR 0024).
     resident: bool,
-    /// Choices made before compressing, by File Explorer's commands: the result is placed as soon
-    /// as it is ready.
+    /// Automatic choices captured when files were added. An absent choice means ask.
     intents: HashMap<JobId, Choice>,
     /// How many lots of files and folders are still being looked through (ADR 0037): dropped,
     /// chosen, from File Explorer or left unfinished.
     pub gathering: usize,
+    /// The latest intake found nothing. Its number keeps an older timer from clearing it.
+    pub no_files_found: Option<u64>,
     /// Files dropped on the window that are still arriving, one at a time.
     dropped: Vec<PathBuf>,
+    dropped_choice: Option<Choice>,
     /// Results carried out of a window and let go back on it, which it hears of as dropped files
     /// to leave alone (ADR 0083).
     carried: Vec<PathBuf>,
@@ -149,9 +159,6 @@ pub struct Gracil {
     tray_shown: Option<(TrayState, String)>,
     /// Exit was chosen while work was in progress; the window asks before stopping it (§54.1).
     pub confirming_exit: bool,
-    /// Prepare to delete Gracil was chosen: on leaving, Gracil takes itself out of Windows and
-    /// shows its folder (ADR 0054). Keep working cancels it.
-    pub preparing_to_delete: bool,
     /// Something went wrong while no window was open, with the file it happened to; the tray icon
     /// says so until a window opens.
     unseen_problem: Option<JobId>,
@@ -164,10 +171,12 @@ pub struct Gracil {
     mini_handle: Option<u64>,
     /// Whether the mini-window is open.
     mini_shown: bool,
+    mini_blurred: Option<Instant>,
+    /// When the current automatic preview was requested, until the user focuses it.
+    mini_preview: Option<Instant>,
     /// Windows just shown but still out of sight, until they have drawn themselves, so they never
-    /// appear blank (white) first: their handle, how many frames they have started and where
-    /// they belong.
-    revealing: HashMap<window::Id, (u64, u8, (i32, i32))>,
+    /// appear blank (white) first: their handle and how many frames they have started.
+    revealing: HashMap<window::Id, (u64, u8)>,
     settings: Settings,
     /// Counts over the whole list, as of the last change.
     summary: Summary,
@@ -225,7 +234,8 @@ pub enum Message {
     /// place, is carried out of it (ADR 0083).
     Carry(Scope, Option<JobId>),
     ChooseFiles,
-    FilesChosen(Vec<PathBuf>),
+    ChooseFolders,
+    FilesChosen(Option<Choice>, Vec<PathBuf>),
     Job(JobId, Report),
     /// Time to read the memory free again, for a video waiting to get ready beside the one
     /// compressing (ADR 0067).
@@ -241,6 +251,7 @@ pub enum Message {
     /// Files found in what File Explorer sent, with the choice it came with, by a look started
     /// after that many presses of Stop, and the look's number.
     Found(u64, u64, Option<Choice>, work::Found),
+    EmptyScanGone(u64),
     /// A file picked in the list is shown large; picking it again goes back to the work.
     Select(JobId),
     /// Back from a file picked in the list to what Gracil is working on.
@@ -254,9 +265,12 @@ pub enum Message {
     ToggleDefault,
     OpenPending,
     ToggleDrawer,
-    /// The list finished folding away after being closed.
-    DrawerFolded,
+    NewBatch,
+    DrawerFrame(Instant),
+    DrawerSection(DrawerSection),
+    RetryAttention,
     DrawerScrolled(DrawerScroll),
+    RevealFocusedRow(focus::RevealRow),
     ThemeChanged(Mode),
     ThemeFrame(Instant),
     /// The main window exists, still hidden; it is given its icon and shown out of sight.
@@ -273,6 +287,8 @@ pub enum Message {
     Rescaled(window::Id),
     /// A window has another size.
     Resized(window::Id, Size),
+    MainMoved(window::Id),
+    RememberMain(Instant),
     CloseRequested(window::Id),
     /// Exit stands, even though work stops.
     ConfirmExit,
@@ -280,7 +296,12 @@ pub enum Message {
     KeepWorking,
     /// The mini-window's "Open Gracil".
     OpenMain,
+    MainMinimizedForMini(window::Id, bool),
     CloseMini,
+    MiniFocused(window::Id),
+    MiniUnfocused(window::Id),
+    DismissBlurredMini(Instant),
+    DismissMiniPreview(Instant),
     /// Time to make the mini-window, hidden, so the first click on the tray icon shows it at once.
     MakeMini,
     /// The mini-window exists, still hidden, and can be put next to the tray icon.
@@ -296,7 +317,8 @@ pub enum Message {
     Key(window::Id, Key),
     /// The finished view's count of files that couldn't be compressed: the first of them is
     /// shown, or, pressed again, the next one.
-    ShowProblem,
+    ShowFiles,
+    ShowInFolder(JobId),
     /// The same count in the mini-window: the big window opens on that file.
     OpenProblem,
     /// Time to find out what the computer can do, if nothing asked for it sooner (ADR 0066).
@@ -320,7 +342,6 @@ impl Gracil {
             explorer_integration: text.explorer_integration.to_owned(),
             explorer_mini_window: text.explorer_mini_window.to_owned(),
             start_with_windows: text.start_with_windows.to_owned(),
-            prepare_to_delete: text.prepare_to_delete.to_owned(),
             exit: text.exit.to_owned(),
         };
         let tray = Tray::start(menu, &text.tray_tip(TrayState::Idle), outside::from_tray)
@@ -352,11 +373,16 @@ impl Gracil {
             hovering: None,
             editing_default: false,
             drawer_open: false,
-            drawer_folding: false,
+            drawer_progress: 0.0,
+            drawer_frame: None,
+            drawer_section: DrawerSection::Attention,
+            drawer_results: DrawerResults::default(),
             drawer_scroll: DrawerScroll::default(),
             cleared: None,
+            cleared_for_new_batch: false,
             clears: 0,
             selected: None,
+            folder_problem: None,
             last_placed: None,
             text,
             theme: style::theme(contrast.map_or_else(
@@ -376,12 +402,17 @@ impl Gracil {
             held: false,
             main: None,
             main_size: crate::view::WINDOW,
+            main_position: windows::read_main_position(),
+            main_moved: None,
+            text_scale: gracil_windows::text_scale(),
             window_shown: false,
             requested: false,
             resident: false,
             intents: HashMap::new(),
             gathering: 0,
+            no_files_found: None,
             dropped: Vec::new(),
+            dropped_choice: None,
             carried: Vec::new(),
             main_handle: None,
             stops: 0,
@@ -390,12 +421,13 @@ impl Gracil {
             tray,
             tray_shown: None,
             confirming_exit: false,
-            preparing_to_delete: false,
             unseen_problem: None,
             problem_in_mini: None,
             mini: None,
             mini_handle: None,
             mini_shown: false,
+            mini_blurred: None,
+            mini_preview: None,
             revealing: HashMap::new(),
             settings,
             summary: Summary::default(),
@@ -444,8 +476,11 @@ impl Gracil {
                 Event::Window(window::Event::CloseRequested) => {
                     Some(Message::CloseRequested(window))
                 }
+                Event::Window(window::Event::Unfocused) => Some(Message::MiniUnfocused(window)),
+                Event::Window(window::Event::Focused) => Some(Message::MiniFocused(window)),
                 Event::Window(window::Event::Rescaled(_)) => Some(Message::Rescaled(window)),
                 Event::Window(window::Event::Resized(size)) => Some(Message::Resized(window, size)),
+                Event::Window(window::Event::Moved(_)) => Some(Message::MainMoved(window)),
                 // Only keys no widget took.
                 Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
                     if status == event::Status::Ignored =>
@@ -456,6 +491,11 @@ impl Gracil {
             }),
             system::theme_changes().map(Message::ThemeChanged),
             outside::subscription().map(Message::Outside),
+            if self.drawer_progress != f32::from(self.drawer_open) {
+                window::frames().map(Message::DrawerFrame)
+            } else {
+                Subscription::none()
+            },
             // Frames only while the theme is changing (spec §51).
             if self.shift.is_some() {
                 window::frames().map(Message::ThemeFrame)
@@ -485,11 +525,16 @@ impl Gracil {
                 | Message::ThemeFrame(_)
                 | Message::Frame(_)
                 | Message::DrawerScrolled(_)
+                | Message::RevealFocusedRow(_)
+                | Message::DrawerFrame(_)
                 | Message::Resized(..)
+                | Message::MainMoved(_)
+                | Message::RememberMain(_)
         );
-        let task = self.handle(message);
+        let mut task = self.handle(message);
         if recount {
             self.summary = self.summarize();
+            task = Task::batch([task, self.sync_drawer_results()]);
             self.round_from = self.summary.round_from;
             // New work after Stop is a new round: what Stop set aside no longer counts against it.
             if self.summary.left > 0 {
@@ -553,6 +598,7 @@ impl Gracil {
                 }
                 self.dropped.push(path);
                 if self.dropped.len() == 1 {
+                    self.dropped_choice = self.settings.always;
                     Task::done(Message::DropLanded)
                 } else {
                     Task::none()
@@ -560,17 +606,46 @@ impl Gracil {
             }
             Message::DropLanded => {
                 let paths = std::mem::take(&mut self.dropped);
-                self.look_through(paths, None, None)
+                self.look_through(paths, None, self.dropped_choice)
             }
             Message::Key(window, key) => self.on_key(window, key),
-            Message::ShowProblem => self.show_problem(),
+            Message::ShowFiles => {
+                self.drawer_open = true;
+                self.selected = None;
+                if self.finished().is_some_and(|finished| finished.failed > 0) {
+                    self.drawer_section = DrawerSection::Attention;
+                }
+                self.drawer_scroll = DrawerScroll::default();
+                self.drawer_scroll.restore()
+            }
+            Message::ShowInFolder(id) => {
+                self.folder_problem = None;
+                if let Some(Outcome::Placed { path, .. }) = self.outcomes.get(&id)
+                    && let Err(error) = gracil_windows::show_in_folder(path)
+                {
+                    warn!(%error, "could not select the result in File Explorer");
+                    self.folder_problem = Some(id);
+                }
+                Task::none()
+            }
             Message::OpenProblem => {
                 let shown = self.show_problem();
                 Task::batch([self.show_main(), shown])
             }
             Message::StartEngine => self.start_engine(),
-            Message::ChooseFiles => Task::perform(choose_files(self.text), Message::FilesChosen),
-            Message::FilesChosen(paths) => self.look_through(paths, None, None),
+            Message::ChooseFiles => {
+                let choice = self.settings.always;
+                Task::perform(choose_files(self.text), move |paths| {
+                    Message::FilesChosen(choice, paths)
+                })
+            }
+            Message::ChooseFolders => {
+                let choice = self.settings.always;
+                Task::perform(choose_folders(self.text), move |paths| {
+                    Message::FilesChosen(choice, paths)
+                })
+            }
+            Message::FilesChosen(choice, paths) => self.look_through(paths, None, choice),
             Message::Job(id, Report::Downloading(downloading)) => {
                 if downloading && self.running.contains_key(&id) {
                     self.downloading.insert(id);
@@ -611,15 +686,25 @@ impl Gracil {
                 Task::none()
             }
             Message::Select(id) => {
+                self.folder_problem = None;
                 self.selected = (self.selected != Some(id)).then_some(id);
                 Task::none()
             }
             Message::Found(stops, look, choice, found) => self.on_found(stops, look, choice, found),
+            Message::EmptyScanGone(look) => {
+                if self.no_files_found == Some(look) {
+                    self.no_files_found = None;
+                }
+                Task::none()
+            }
             Message::ShowCurrent => {
                 self.selected = None;
                 Task::none()
             }
             Message::Remove(id) => {
+                if self.folder_problem == Some(id) {
+                    self.folder_problem = None;
+                }
                 self.remove(id);
                 Task::none()
             }
@@ -628,7 +713,7 @@ impl Gracil {
                 self.offered.clear();
                 Task::none()
             }
-            Message::Clear => self.clear(),
+            Message::Clear => self.clear(false),
             Message::Undo => self.undo_clear(),
             Message::UndoGone(clears) => {
                 if clears == self.clears {
@@ -648,13 +733,45 @@ impl Gracil {
                     self.drawer_scroll.restore()
                 }
             }
-            Message::DrawerFolded => {
-                self.drawer_folding = false;
+            Message::NewBatch if self.finished().is_some() => self.clear(true),
+            Message::NewBatch => Task::none(),
+            Message::DrawerSection(section) => {
+                self.drawer_section = section;
+                self.selected = None;
+                self.folder_problem = None;
+                self.drawer_scroll = DrawerScroll::default();
+                self.drawer_scroll.restore()
+            }
+            Message::RetryAttention => self.retry_attention(),
+            Message::DrawerFrame(now) => {
+                let elapsed = motion::elapsed(self.drawer_frame, now);
+                let target = f32::from(self.drawer_open);
+                self.drawer_progress =
+                    motion::approach(self.drawer_progress, target, elapsed, motion::QUICK);
+                self.drawer_frame = (self.drawer_progress != target).then_some(now);
                 Task::none()
             }
             Message::DrawerScrolled(scroll) => {
                 self.drawer_scroll = scroll;
                 Task::none()
+            }
+            Message::RevealFocusedRow(row) => {
+                let id = row.control.job();
+                if !self.drawer_open
+                    || self.queue.get(id).is_none()
+                    || self
+                        .drawer_rows(self.drawer_section)
+                        .is_some_and(|rows| rows.binary_search(&id).is_err())
+                {
+                    return Task::none();
+                }
+                self.drawer_scroll = DrawerScroll {
+                    offset: row.offset,
+                    height: row.height,
+                };
+                self.drawer_scroll
+                    .restore()
+                    .chain(focus::restore_row(row.control))
             }
             Message::ThemeChanged(mode) => {
                 self.follow_theme(mode, Instant::now());
@@ -680,7 +797,7 @@ impl Gracil {
             Message::Frame(id) => self.on_frame(id),
             Message::Drawn(id) => self.bring_into_view(id),
             Message::Reveal(id) => {
-                if let Some((_, frames, _)) = self.revealing.get(&id) {
+                if let Some((_, frames)) = self.revealing.get(&id) {
                     warn!(frames, "a new window took too long to draw; shown anyway");
                 }
                 self.bring_into_view(id)
@@ -688,6 +805,20 @@ impl Gracil {
             Message::Resized(window, size) => {
                 if self.main == Some(window) {
                     self.main_size = size;
+                }
+                Task::none()
+            }
+            Message::MainMoved(id) => {
+                if self.main != Some(id) || self.revealing.contains_key(&id) {
+                    return Task::none();
+                }
+                let moved = Instant::now();
+                self.main_moved = Some(moved);
+                after(Duration::from_millis(350), Message::RememberMain(moved))
+            }
+            Message::RememberMain(moved) => {
+                if self.main_moved == Some(moved) {
+                    self.remember_main_position();
                 }
                 Task::none()
             }
@@ -702,9 +833,10 @@ impl Gracil {
                 }
                 // Closing only hides Gracil; the work goes on in the tray (spec §54.1).
                 if self.main == Some(id) {
+                    self.remember_main_position();
                     self.main = None;
+                    self.main_handle = None;
                     self.confirming_exit = false;
-                    self.preparing_to_delete = false;
                 }
                 self.revealing.remove(&id);
                 dismiss(id)
@@ -715,11 +847,11 @@ impl Gracil {
             }
             Message::KeepWorking => {
                 self.confirming_exit = false;
-                self.preparing_to_delete = false;
                 Task::none()
             }
             Message::OpenPending => {
                 self.drawer_open = true;
+                self.folder_problem = None;
                 self.selected = self.summary.first_waiting_for_choice;
                 if let Some(index) = self.selected.and_then(|id| {
                     self.queue
@@ -727,16 +859,61 @@ impl Gracil {
                         .binary_search_by_key(&id, |job| job.id)
                         .ok()
                 }) {
-                    self.drawer_scroll = self.drawer_scroll.showing(index);
+                    self.drawer_scroll =
+                        self.drawer_scroll
+                            .showing(index, &self.attention_rows(), false);
                 }
                 Task::batch([self.show_main(), self.drawer_scroll.restore()])
             }
             Message::OpenMain => self.show_main(),
+            Message::MainMinimizedForMini(id, minimized) => {
+                if minimized && self.main == Some(id) && self.settings.explorer_mini_window {
+                    self.open_mini(true)
+                } else {
+                    Task::none()
+                }
+            }
             Message::Explain(id) => {
                 self.selected = Some(id);
                 self.show_main()
             }
             Message::CloseMini => self.close_mini(),
+            Message::MiniFocused(id) => {
+                if self.mini == Some(id) {
+                    self.mini_blurred = None;
+                    self.mini_preview = None;
+                }
+                Task::none()
+            }
+            Message::MiniUnfocused(id) => {
+                if self.mini == Some(id) && self.mini_shown && !self.revealing.contains_key(&id) {
+                    let blurred = Instant::now();
+                    self.mini_blurred = Some(blurred);
+                    // A tray click can take focus before its toggle arrives.
+                    after(
+                        Duration::from_millis(180),
+                        Message::DismissBlurredMini(blurred),
+                    )
+                } else {
+                    Task::none()
+                }
+            }
+            Message::DismissBlurredMini(blurred) => {
+                if self.mini_blurred == Some(blurred) {
+                    self.hide_mini()
+                } else {
+                    Task::none()
+                }
+            }
+            Message::DismissMiniPreview(preview) => {
+                if self.mini_preview != Some(preview) {
+                    return Task::none();
+                }
+                if self.hovering.is_some_and(|id| self.is_mini(id)) {
+                    return after(Duration::from_secs(1), Message::DismissMiniPreview(preview));
+                }
+                self.hide_mini()
+            }
             // Without the tray icon there is nothing to click. A Gracil resting in the tray with
             // no window makes it only once the pointer comes to the icon or files come (ADR 0066).
             Message::MakeMini if self.tray.is_some() && !self.resting_in_tray() => self.make_mini(),
@@ -760,7 +937,7 @@ impl Gracil {
                 if self.mini_shown {
                     self.close_mini()
                 } else {
-                    self.open_mini()
+                    self.open_mini(false)
                 }
             }
             Message::Outside(Outside::Tray(TrayEvent::Open)) => self.show_main(),
@@ -787,10 +964,6 @@ impl Gracil {
             Message::Outside(Outside::Tray(TrayEvent::StartWithWindows)) => {
                 self.toggle_start_with_windows();
                 Task::none()
-            }
-            Message::Outside(Outside::Tray(TrayEvent::PrepareToDelete)) => {
-                self.preparing_to_delete = true;
-                self.ask_to_exit()
             }
             Message::Outside(Outside::Tray(TrayEvent::Exit)) => self.ask_to_exit(),
             Message::Outside(Outside::Tray(TrayEvent::Colors)) => {

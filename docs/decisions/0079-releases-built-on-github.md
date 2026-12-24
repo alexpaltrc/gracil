@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-11-16). Decided by the product owner. Changes how a release
 is made (`docs/development/versioning.md`); what is released is unchanged
 ([ADR 0050](0050-portable-and-open-source.md)).
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** The zip of a release was built on the owner's computer and uploaded by hand. It
 worked, and it had three weak points: what people download came from one personal machine, with

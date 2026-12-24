@@ -2,55 +2,32 @@
 //! grows from nothing to its full height while its contents come out from under the line above
 //! and fade in, and does the same backwards when closed, so nothing jumps.
 //!
-//! Like the dial and the pill, it animates itself and only asks for frames while it moves
-//! (spec §51).
-
-use std::time::Instant;
+//! The app supplies the same progress to the list and the focus above it.
 
 use iced::advanced::layout::{self, Layout};
-use iced::advanced::widget::{Operation, Tree, tree};
+use iced::advanced::widget::{Operation, Tree};
 use iced::advanced::{Clipboard, Shell, Widget, overlay, renderer};
-use iced::{
-    Background, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse, window,
-};
-
-use crate::motion::{self, Spring};
+use iced::{Background, Element, Event, Length, Rectangle, Renderer, Size, Theme, Vector, mouse};
 
 /// How far the contents travel as they come out, in logical pixels.
 const SLIDE: f32 = 10.0;
 
 pub struct Reveal<'a, Message> {
     content: Element<'a, Message>,
+    shown: f32,
     open: bool,
-    on_folded: Option<Message>,
 }
 
-/// `content`, unfolding while `open` and folding away when not. Once fully folded it sends
-/// `on_folded`, so whoever shows it can leave it out from then on.
+/// Clips and fades `content` to the current height of the drawer.
 pub fn reveal<'a, Message>(
     content: impl Into<Element<'a, Message>>,
+    shown: f32,
     open: bool,
-    on_folded: Message,
 ) -> Reveal<'a, Message> {
     Reveal {
         content: content.into(),
+        shown,
         open,
-        on_folded: Some(on_folded),
-    }
-}
-
-#[derive(Default)]
-struct State {
-    /// How far unfolded, from 0 to 1. A new one starts folded, so it unfolds when it appears.
-    shown: Spring,
-    last_frame: Option<Instant>,
-    /// Whether `on_folded` was sent for the current fold.
-    told: bool,
-}
-
-impl<Message> Reveal<'_, Message> {
-    fn target(&self) -> f32 {
-        if self.open { 1.0 } else { 0.0 }
     }
 }
 
@@ -75,14 +52,6 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         Size::new(self.content.as_widget().size().width, Length::Shrink)
     }
 
-    fn tag(&self) -> tree::Tag {
-        tree::Tag::of::<State>()
-    }
-
-    fn state(&self) -> tree::State {
-        tree::State::new(State::default())
-    }
-
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
@@ -97,19 +66,16 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        let shown = tree
-            .state
-            .downcast_ref::<State>()
-            .shown
-            .value
-            .clamp(0.0, 1.0);
         let content = self
             .content
             .as_widget_mut()
             .layout(&mut tree.children[0], renderer, limits);
         let full = content.size();
-        let content = content.move_to((0.0, -SLIDE * (1.0 - eased(shown))));
-        layout::Node::with_children(Size::new(full.width, full.height * shown), vec![content])
+        let content = content.move_to((0.0, -SLIDE * (1.0 - eased(self.shown))));
+        layout::Node::with_children(
+            Size::new(full.width, full.height * self.shown),
+            vec![content],
+        )
     }
 
     fn update(
@@ -123,39 +89,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
-        let target = self.target();
-        if let Event::Window(window::Event::RedrawRequested(now)) = event {
-            let state = tree.state.downcast_mut::<State>();
-            let before = state.shown;
-            let elapsed = motion::elapsed(state.last_frame, *now);
-            state.shown.step(target, elapsed, motion::SMOOTH);
-            if state.shown.rests_at(target) {
-                state.last_frame = None;
-            } else {
-                state.last_frame = Some(*now);
-                shell.request_redraw();
-            }
-            if state.shown != before {
-                shell.invalidate_layout();
-            }
-        }
-
-        let state = tree.state.downcast_mut::<State>();
-        if !state.shown.rests_at(target) && state.last_frame.is_none() {
-            // Opened or closed since the last frame: start moving.
-            shell.request_redraw();
-        }
-        if state.shown.rests_at(0.0) && !self.open {
-            if !state.told {
-                state.told = true;
-                if let Some(message) = self.on_folded.clone() {
-                    shell.publish(message);
-                }
-            }
+        if !self.open {
             return;
         }
-        state.told = false;
-
         let Some(content) = layout.children().next() else {
             return;
         };
@@ -183,12 +119,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
     ) {
         use iced::advanced::Renderer as _;
 
-        let shown = tree
-            .state
-            .downcast_ref::<State>()
-            .shown
-            .value
-            .clamp(0.0, 1.0);
+        let shown = self.shown;
         let bounds = layout.bounds();
         let Some(content) = layout.children().next() else {
             return;
@@ -228,6 +159,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
+        if !self.open {
+            return mouse::Interaction::None;
+        }
         let Some(content) = layout.children().next() else {
             return mouse::Interaction::None;
         };
@@ -247,7 +181,9 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
-        if let Some(content) = layout.children().next() {
+        if self.open
+            && let Some(content) = layout.children().next()
+        {
             self.content.as_widget_mut().operate(
                 &mut tree.children[0],
                 content,
@@ -266,7 +202,7 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Reveal<'_, Message> {
         translation: Vector,
     ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
         // Tooltips and the like only once it is fully out.
-        if !tree.state.downcast_ref::<State>().shown.rests_at(1.0) {
+        if !self.open || self.shown < 1.0 {
             return None;
         }
         let content = layout.children().next()?;

@@ -1,7 +1,7 @@
 # 0059 — The keyboard reaches every control
 
 **Status:** Accepted, built (2026-10-07). From the 1.0 review. Extends item 10 of
-[0055](0055-natural-first-use.md).
+[0055](0055-natural-first-use.md). List focus updated by [0092](0092-keyboard-focus-follows-the-list.md).
 
 **Context.** ADR 0055 gave Gracil a few keys (Esc, Space, Ctrl+O), "what the pointer can do, a
 little faster". Everything else needed a pointer: **Replace** and **Save copy**, **Continue**, the
@@ -28,8 +28,8 @@ fields can.
 
 - Every control a pointer can reach, the keyboard can reach too, except the dial's **Stop**
   square; Space still pauses and resumes the work.
-- In a long list, Tab reaches only the rows in sight and a few beyond, the ones that are built
-  (spec §77.3); the mouse wheel shows the rest.
+- In a long list, Tab scrolls in either direction to bring the focused button into view. The
+  list still builds only the rows in sight and a few beyond (spec §77.3, ADR 0092).
 - When Iced's buttons learn to take focus, `focus.rs` can give way to them.
 
 *Update (2026-10-13):* the dial's **Stop** is reached too. The dial offers a ring for each of its

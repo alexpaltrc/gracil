@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-11-23). Decided by the product owner. Completes item 4 of
 [ADR 0081](0081-the-owners-gracil-installed.md) and changes
 [ADR 0073](0073-always-up-to-date.md) and [ADR 0075](0075-a-development-build-of-its-own.md).
+Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 
 **Context.** The owner's Gracil is installed from a release and changes only with one (ADR
 0081). The owner wanted a second copy, Dev, where every change arrives and is tried: installed the same way as the stable copy, so trying Dev is trying what a release will

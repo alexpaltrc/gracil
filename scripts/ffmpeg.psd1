@@ -1,5 +1,5 @@
-# The FFmpeg that ships inside Gracil's zip (ADR 0050): the exact build Gracil is tested with.
-# scripts/portable.ps1 only accepts executables with these hashes. See docs/development/ffmpeg.md.
+# The FFmpeg shipped with Gracil's installer: the exact build Gracil is tested with.
+# scripts/stage-installer.ps1 only accepts executables with these hashes. See docs/development/ffmpeg.md.
 @{
     Build         = 'N-125875-g5d4d3bdc61-20260731 win64-gpl'
     Builder       = 'https://github.com/BtbN/FFmpeg-Builds'

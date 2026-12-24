@@ -1,19 +1,8 @@
 # Packaging Gracil
 
-Gracil ships as a portable zip, free and open source, with no installer and no Store
-([ADR 0050](../decisions/0050-portable-and-open-source.md)). Everything goes through
-`scripts/portable.ps1`.
-
-## Build the zip
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/portable.ps1
-```
-
-This makes a release build and lays out `target\portable\Gracil`, then zips it as
-`target\portable\Gracil-<version>-x64.zip`, with the version from `Cargo.toml`. The folder is
-made afresh each time and older zips are removed, so only the one just made is left
-([ADR 0077](../decisions/0077-where-things-live.md)):
+GitHub builds `Gracil-<version>-setup.exe` with Inno Setup 6 from the tagged code. A tag
+creates a draft release for the owner to publish. A manual run attaches the installer to the
+workflow run ([ADR 0086](../decisions/0086-installer-only.md)). The installer includes these files.
 
 | | |
 |---|---|
@@ -27,27 +16,21 @@ the first folder on `PATH` whose `ffmpeg.exe` and `ffprobe.exe` have the pinned 
 `cjpegli.exe` has not been built yet, the script first runs `scripts/build-jpegli.ps1`, which needs
 git and Visual Studio Build Tools with the C++ workload, CMake and Ninja.
 
-Nothing is signed, so Windows' SmartScreen may warn the first time the zip's Gracil is opened.
-
-The zip of a release is built by GitHub, with this same script, from the tagged code
-([ADR 0079](../decisions/0079-releases-built-on-github.md), [versioning](versioning.md)).
+The installer is unsigned. Windows SmartScreen may warn when it opens.
 
 ## The owner's installed Gracil
 
 The Gracil the owner uses every day is installed from a release, for one user and without an
 administrator, in `%LOCALAPPDATA%\Programs\Gracil`, with a shortcut in the Start menu
 ([ADR 0081](../decisions/0081-the-owners-gracil-installed.md)). It changes only with a release.
-The installer is made from the zip GitHub built for that version, with Inno Setup 6
-(`winget install JRSoftware.InnoSetup`) and the GitHub CLI:
+Download the published `Gracil-<version>-setup.exe` from GitHub Releases or get it through the
+GitHub CLI with `scripts/installer.ps1 -Version X.Y.Z`. Running it over the installed Gracil
+replaces the program and keeps its `data` folder.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/installer.ps1 -Version 1.0.0
-```
-
-which leaves `target\installer\Gracil-1.0.0-setup.exe` (`scripts/installer.iss` describes it).
-Run over the installed Gracil, it closes it and replaces the program, keeping its `data` folder.
-Uninstalling it from Windows' Settings takes out its Start menu shortcut, **Send to** and its
-start with Windows. The installer is not published: releases stay a zip.
+Uninstall from **Settings → Apps → Installed apps**. Uninstall removes the Start menu shortcut,
+**Send to**, and the next sign-in entry. If the machine-wide File Explorer menu belongs to this
+installation, Windows asks for administrator permission to remove it. Uninstall keeps the data
+folder.
 
 ## Gracil Dev
 
@@ -59,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/update.ps1
 ```
 
 gets `main` from GitHub (`-NoPull` builds this folder as it is), builds Gracil Dev with
-`scripts/installer.ps1 -Dev` (which lays it out with `scripts/portable.ps1 -Dev`, a release build
+`scripts/installer.ps1 -Dev` (which lays it out with `scripts/stage-installer.ps1 -Dev`, a release build
 with the `dev` feature) and runs its installer quietly over the installed one, which keeps its
 `data` and opens again if it was open. Its version is the one in development followed by the
 number of commits (`1.2.0-dev.412`). It has its own name, Start menu shortcut, icons with an
@@ -75,9 +58,6 @@ only when turned on from the tray, after Windows asks for an administrator's per
 are under **Show more options**. If File Explorer still shows an old menu, restart it (Task
 Manager → Windows Explorer → Restart).
 
-To remove Gracil, choose **Prepare to delete Gracil** in its tray menu and delete the folder it
-shows (ADR 0054).
-
 ## Where Gracil keeps its data
 
 In `data\` beside `gracil.exe`, and nowhere else: `settings.txt`, `logs\`, `unfinished.txt`,
@@ -87,7 +67,7 @@ being compressed pass through short-lived `gracil-image-…` files in Windows' t
 
 ## Licenses
 
-`licenses\` in the zip holds Gracil's license (`gracil-license.txt`, the repository's `LICENSE`,
+`licenses\` installed beside Gracil holds Gracil's license (`gracil-license.txt`, the repository's `LICENSE`,
 GPL-3.0-or-later), FFmpeg's (`ffmpeg-license.txt`) with where its source is
 (`ffmpeg-source.txt`), jpegli's and its libraries' (`cjpegli-licenses.txt`), and
 `rust-libraries.txt`, written by `scripts/licenses.ps1` from `cargo metadata` with the license
@@ -95,7 +75,7 @@ files of every Rust library built into `gracil.exe`.
 
 ## Versions
 
-The zip's name carries the version from `Cargo.toml` ([versioning](versioning.md)).
+The installer's name carries the version from `Cargo.toml` ([versioning](versioning.md)).
 
 ## Icons
 

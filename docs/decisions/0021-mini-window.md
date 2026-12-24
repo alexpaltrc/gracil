@@ -2,6 +2,12 @@
 
 **Status:** Accepted, built (2026-10-03). Changes point 2 of [0020](0020-tray.md): a click on the
 tray icon now shows the mini-window instead of the main window.
+Updated by ADR 0085.
+
+*Updated by [ADR 0085](0085-copies-first.md).* The mini-window is quieter and its automatic opening includes minimized main windows.
+
+*Updated by [ADR 0087](0087-tray-and-result-location.md).* The mini-window dismisses on focus
+loss, and automatic opening starts off for new installations.
 
 **Context.** Spec §55 asks for a small window tied to the tray: the current video, its progress,
 pause, and room to drop more videos. It stays open when the user clicks elsewhere, and goes where

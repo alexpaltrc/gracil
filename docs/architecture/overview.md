@@ -15,7 +15,7 @@ start `gracil.exe`; no Gracil code runs inside `explorer.exe` (ADR 0058).
  │ gracil-core      jobs, probe, search, encode, images, finish │
  └───────────────────────────────┬─────────────────────────────┘
                                  │ std::process::Command (no shell)
-          ffmpeg.exe / ffprobe.exe / cjpegli.exe (in the zip beside gracil.exe)
+          ffmpeg.exe / ffprobe.exe / cjpegli.exe (installed beside gracil.exe)
 ```
 
 ## Crates
@@ -97,9 +97,9 @@ reports back as messages, `style` holds every design token, and `text` every wor
 English and Spanish (ADR 0011). `motion` moves everything that moves, easing or on a spring, and
 stills it all when Windows' **Animation effects** are off; `appear` brings a new view in,
 `reveal` unfolds the list, and `focus` moves the keyboard's ring through the controls (ADR 0059);
-`style` follows Windows' accent and contrast themes (ADR 0031, ADR 0061). `data` writes Gracil's small text files whole or
+`style` follows Windows' accent and contrast themes (ADR 0031, ADR 0061). Gracil reads Windows' text size at startup (ADR 0085). `data` writes Gracil's small text files whole or
 not at all. Paths given on the command line or forwarded by a later launch are queued like dropped
-files. A finished result waits in its temporary file until the user chooses Replace or Save copy;
+files. A finished result follows the saved preference or waits in its temporary file for the user to choose;
 `work::place` then calls `gracil_core::output` on its own thread, with
 `gracil_windows::replace_file` (`ReplaceFileW`) for the swap (ADR 0009). A result put in place can
 be carried out of the window: `carry` turns a press and move on its ring or row into
@@ -124,8 +124,9 @@ or, for a Gracil resting in the tray since Windows started, only once the pointe
 icon or files come (ADR 0066); closing only hides it; while hidden it draws nothing. `gracil_windows::place_near_tray` puts it
 against the taskbar's edge on the icon's screen each time it is shown. The app keeps
 its `window::Id` apart from the main window's, so closing it never counts as closing Gracil, and
-drag-and-drop tracks which window files hover over. Its setting lives in
-`settings.rs` (`settings.txt` in the data folder) and is toggled from the tray menu. A
+drag-and-drop tracks which window files hover over. Losing focus hides the mini-window without
+acknowledging a tray warning (ADR 0087). Automatic opening from Explorer is off for new settings,
+stored in `settings.rs` (`settings.txt` in the data folder), and toggled from the tray menu. A
 finished result can be decided in it as in the main window.
 
 **Opening without white.** Iced's windows have no class background, so Windows shows a new one white
@@ -133,17 +134,17 @@ until its first WGPU frame is presented, and cloaking doesn't help (presents to 
 discarded). Both windows therefore open hidden and are shown parked at -20000
 (`gracil_windows::park`). `listen_raw` counts their `RedrawRequested` events; after three frames, 50
 ms after the first one (a window with nothing moving draws only one), or 3 s at the latest (logged
-when it happens), the main window returns to where Windows put it and the mini-window is placed by
+when it happens), the main window returns to its remembered screen position and the mini-window is placed by
 the tray (`Gracil::reveal`, `Gracil::bring_into_view`, in `app/windows.rs`). The system font list,
 which Iced reads on its first text, is loaded on a thread at start-up so a cold first frame is
-quicker.
+quicker. Normal main-window moves are saved locally after dragging settles, or when closing.
+Windows' monitor work area keeps the restored window reachable after a monitor change.
 
 **Always.** The main window's foot holds a three-way pill (`pill.rs`, a small custom widget that
-slides its stone itself) for `settings.always`: replace, ask, or save a copy. When a job finishes,
-`on_report` places it with the choice made in advance for that job (`--replace`, `--save-copy`)
-if there is one, else with `settings.always`; in the middle nothing happens until the user
-chooses (ADR 0025). An `--explorer` request takes `settings.always` as its choice when it arrives
-(ADR 0058).
+slides its stone itself) for `settings.always`: replace, ask, or save a copy. When files are added,
+Gracil captures an explicit request (`--replace`, `--save-copy`) or the current preference.
+Completion uses the job's captured choice. With **Ask**, the user decides when the file is ready
+(ADRs 0025 and 0088). An `--explorer` request uses the same preference when it arrives (ADR 0058).
 
 **Single instance.** The first process creates the named mutex `Local\Gracil.SingleInstance`
 and serves the pipe `\\.\pipe\Gracil.<session>` (`gracil_windows::claim`, `serve`). Any later
@@ -176,7 +177,7 @@ next sign-in; Windows deletes the value as it runs it, and every start writes it
 That request opens nothing, and marks the app `resident`: it stays in the tray for the session
 instead of leaving when background work is done (ADR 0024).
 
-**Its place in Windows** (`place.rs`, ADR 0050). Gracil is a portable folder with no installer. On
+**Its place in Windows** (`place.rs`, ADR 0050). The installer sets up Gracil for the current Windows user. On
 every start, off the UI thread, a whole Gracil folder (FFmpeg beside `gracil.exe`) writes the
 `RunOnce` value and the Send to shortcut again, each as its tray setting says, and removes what
 the per-user menu of ADR 0050 left (its `HKCU` keys, both COM classes, the DLL copies in
@@ -186,7 +187,9 @@ writes or removes it with no window and exits; a `GracilProgram` value beside th
 tells which `gracil.exe` wrote it, so the tray ticks it only for that one. Gracil runs in a job
 object (ADR 0018), so it asks File Explorer, through the desktop's Shell automation, to start the
 administrator's Gracil (`gracil_windows::run_as_administrator`), then watches the menu for up to
-two minutes. A development build in `target` leaves Windows alone.
+two minutes. The uninstaller checks that the installed executable owns the menu before calling
+its removal command and waits for the result (ADR 0086). A development build in `target` leaves
+Windows alone.
 
 ## Data on disk
 

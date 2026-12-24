@@ -2,6 +2,9 @@
 
 **Status:** Accepted, built (2026-10-07). From the 1.0 review. Extends
 [0031](0031-windows-11-colors.md).
+Updated by ADR 0085.
+
+*Updated by [ADR 0085](0085-copies-first.md).* Gracil also follows Windows text size at startup.
 
 **Context.** Gracil draws everything itself, so Windows can't adjust it the way it adjusts its own
 controls. Two settings were ignored: **Animation effects** (Accessibility → Visual effects), which
