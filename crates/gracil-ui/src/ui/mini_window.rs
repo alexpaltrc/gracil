@@ -149,12 +149,17 @@ impl MiniWindow {
                 .pt(px(4.0))
                 .flex()
                 .gap(px(4.0))
-                .child(Button::main("copy", text.save_copy, choose(Choice::SaveCopy)).small())
+                .child(
+                    Button::main("copy", text.save_copy, choose(Choice::SaveCopy))
+                        .small()
+                        .once(),
+                )
                 .when(can_replace, |choices| {
                     choices.child(
                         Button::quiet("replace", text.replace, choose(Choice::Replace))
                             .words(text.always_choices[0])
-                            .small(),
+                            .small()
+                            .once(),
                     )
                 }),
         )
@@ -277,7 +282,7 @@ impl Render for MiniWindow {
         let seen = self.controls.value().clamp(0.0, 1.0);
         let gracil = &self.gracil;
         let stage = self.stage.draw(None, &palette, window);
-        let which = (scene.done.len() < 2).then_some(scene.centre).flatten();
+        let which = scene.carries();
         let pulled = self
             .stage
             .middle(None)

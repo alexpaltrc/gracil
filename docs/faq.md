@@ -27,12 +27,13 @@ ready for more videos. Only **Exit**, in the menu of its marble next to the cloc
 
 Yes. Right-click videos in File Explorer, choose **Show more options**, then **Send to** and
 **Gracil**, whether Gracil is running or not. The same goes for Gracil's own commands in File
-Explorer's menu, if you turned them on in the menu of its marble.
+Explorer's menu, if you turned them on in the menu of its marble, under **File Explorer
+integration**.
 
 If Gracil isn't running when you send videos, it starts quietly and compresses them: without its
-big window when the **Always** line is on **Replace** or **Save copy**, and with it, to ask you,
-when it is on **Ask**, in the middle. The small window next to the clock opens so you can
-watch, unless you turned that off. On **Replace** or **Save copy**, when the work is done and
+big window when **New files**, at the bottom right of that window, is on **Replace** or **Save
+copy**, and with it, to ask you, when it is on **Ask**. The small window next to the clock opens so
+you can watch only if you turned that on in the menu of the marble. On **Replace** or **Save copy**, when the work is done and
 you've closed the small window, Gracil quits again by itself; if something went wrong, its marble
 turns to the warning color and Gracil waits until you click it. The next time you sign in to
 Windows, it starts as usual.

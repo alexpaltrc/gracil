@@ -11,8 +11,8 @@ use gpui::{
 };
 
 use super::controls::{
-    self, Back, Button, ChooseFiles, ChooseFolders, Hint, NextControl, Paste, PreviousControl,
-    Undo, tell,
+    self, Back, Button, ChooseFiles, ChooseFolders, Hint, Mark, NextControl, Paste,
+    PreviousControl, Undo, tell,
 };
 use super::files::{self, Files};
 use super::icons::{Icon, icon};
@@ -59,6 +59,9 @@ pub struct MainWindow {
     foot: Spring,
     /// The setting for new files is open, and how far; where its mark is.
     setting: bool,
+    /// Where the keyboard is on it, folded and open.
+    folded: FocusHandle,
+    choices: [FocusHandle; 3],
     unfolded: Spring,
     chosen: Spring,
     pointed: bool,
@@ -103,6 +106,8 @@ impl MainWindow {
             pausing: Spring::light(0.0),
             foot: Spring::light(1.0),
             setting: false,
+            folded: cx.focus_handle().tab_index(0).tab_stop(true),
+            choices: CHOICES.map(|_| cx.focus_handle().tab_index(0).tab_stop(true)),
             unfolded: Spring::share(0.0),
             chosen: Spring::share(chosen),
             pointed: false,
@@ -141,7 +146,7 @@ impl MainWindow {
         self.files.top_row()
     }
 
-    fn key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
         if self.setting && matches!(key, "left" | "right") {
             let now = place_of(self.gracil.read(cx).always()) as usize;
@@ -151,6 +156,7 @@ impl MainWindow {
                 (now + 1).min(CHOICES.len() - 1)
             };
             self.set_always(CHOICES[next], cx);
+            window.focus(&self.choices[next], cx);
         } else if key == "space"
             && !event.keystroke.modifiers.modified()
             && self.focus.is_focused(window)
@@ -255,9 +261,28 @@ impl MainWindow {
                 gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::list_folded));
             });
         }
+        self.keep_the_keyboard(place_of(always) as usize, window, cx);
         if moving {
             window.request_animation_frame();
         }
+    }
+
+    /// The keyboard goes along with the setting as it opens and closes, while both ends of the
+    /// way are there.
+    fn keep_the_keyboard(&self, chosen: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let unfolded = self.unfolded.value();
+        let to = if self.setting && unfolded > 0.0 && self.folded.is_focused(window) {
+            &self.choices[chosen]
+        } else if !self.setting
+            && unfolded < 0.3
+            && self.choices.iter().any(|choice| choice.is_focused(window))
+        {
+            &self.folded
+        } else {
+            return;
+        };
+        let to = to.clone();
+        cx.defer_in(window, move |_, window, cx| window.focus(&to, cx));
     }
 
     /// The number or the few words; the file's name, or how the list goes, which opens it; and what
@@ -389,6 +414,10 @@ impl MainWindow {
             .hint(label)
             .unfolds(state.list_open, self.open.value().clamp(0.0, 1.0))
             .line()
+            .mark(
+                (scene.moment == Moment::Finished && scene.is_number && scene.tone != Tone::Held)
+                    .then_some(Mark::Done),
+            )
     }
 
     /// What there is to do now, the main thing first.
@@ -521,7 +550,7 @@ impl MainWindow {
                     tell(gracil, |gracil, _| gracil.show_problem()),
                 )
                 .small()
-                .marked();
+                .mark(Mark::Amiss);
                 [
                     Some(attention.into_any_element()),
                     also.then(|| pending(waiting)),
@@ -664,7 +693,7 @@ impl MainWindow {
                 )
             })
             .child(
-                div().flex_1().flex().justify_end().opacity(seen).child(
+                div().flex_1().flex().justify_end().child(
                     Button::quiet(
                         "setting",
                         format!("{}: {}", text.always, text.always_choices[now]),
@@ -678,7 +707,8 @@ impl MainWindow {
                     .words(text.always_choices[now])
                     .hint(text.always_tip)
                     .unfolds(false, 0.0)
-                    .small(),
+                    .small()
+                    .focus(&self.folded),
                 ),
             );
         let foot = div()
@@ -720,7 +750,7 @@ impl MainWindow {
                 .role(Role::RadioButton)
                 .aria_label(text.always_choices[place])
                 .aria_toggled(if is_on { Toggled::True } else { Toggled::False })
-                .tab_index(0)
+                .track_focus(&self.choices[place])
                 .w(px(step))
                 .h_full()
                 .rounded(px(5.0))
@@ -810,7 +840,7 @@ impl MainWindow {
         let rect = self.stage.middle(Some((CORNER, stage_share(open))))?;
         let working =
             scene.moment == Moment::Working && (state.paused || state.being_worked_on() > 0);
-        let which = (scene.done.len() < 2).then_some(scene.centre).flatten();
+        let which = scene.carries();
         let shape = if state.paused {
             Icon::Play
         } else {
@@ -939,7 +969,7 @@ impl Render for MainWindow {
                                 2.. => line.pl(px(14.0)),
                                 _ => line,
                             })
-                            .children(actions)
+                            .children(actions.into_iter().map(Button::once))
                     });
                     // What the buttons are about goes before them; the rest is only by the way.
                     if matches!(said.notice, Some(Notice::Attention(_))) || said.offers() {

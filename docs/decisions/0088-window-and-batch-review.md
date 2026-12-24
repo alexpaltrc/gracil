@@ -3,6 +3,7 @@
 **Status:** Implemented. Updated by [ADR 0089](0089-review-and-retry.md) for review and retry and
 [ADR 0091](0091-compact-drawer-and-mixed-results.md) for short windows and drawer input, and
 [ADR 0093](0093-direct-file-actions.md) for direct result actions and drop feedback.
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); what people can do stays.
 
 Gracil remembers the last normal position of the main window. It restores within an available
 monitor's work area and centers the window on first launch.

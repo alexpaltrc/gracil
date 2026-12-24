@@ -5,6 +5,7 @@
 Asked for by the product owner after compressing a folder of more than 15,000 files (spec §77.3).
 Updated by ADRs 0085, 0088 and 0091.
 The completion marks are extended by [0094](0094-clear-batch-states-and-paste.md).
+Its look is superseded by [0096](0096-the-picture-gets-lighter.md) (2026-12-24).
 
 *Updated by [ADR 0085](0085-copies-first.md).* The completion summary separates copies from space freed and highlights Show files.
 

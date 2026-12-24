@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-10-07). From the 1.0 review. Extends
 [0031](0031-windows-11-colors.md).
 Updated by ADR 0085.
+Followed through GPUI since [0095](0095-gpui.md) (2026-12-24), text size included.
 
 *Updated by [ADR 0085](0085-copies-first.md).* Gracil also follows Windows text size at startup.
 

@@ -1,6 +1,7 @@
 # 0003 — Iced with the WGPU renderer
 
-**Status:** Accepted, built (2026-10-02).
+**Status:** Superseded by [0095](0095-gpui.md) (2026-12-24): Gracil is drawn with GPUI. Built
+2026-10-02.
 
 **Context.** Gracil needs a native, small, Rust-first UI with no browser engine. Electron, WebView
 and Tauri are excluded by the product specification.

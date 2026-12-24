@@ -3,10 +3,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity,
-    IntoElement, KeyBinding, LineCap, LineJoin, MouseButton, PathBuilder, PathStyle, Render,
-    RenderOnce, Role, SharedString, SpringAnimation, SpringConfig, StrokeOptions, Window,
-    accesskit, actions, canvas, div, point, prelude::*, px,
+    AccessibleAction, Anchor, AnchoredPositionMode, AnimationExt, AnyElement, App, ClickEvent,
+    Context, ElementId, Entity, FocusHandle, IntoElement, KeyBinding, LineCap, LineJoin,
+    MouseButton, PathBuilder, PathStyle, Render, RenderOnce, Role, SharedString, SpringAnimation,
+    SpringConfig, StrokeOptions, Window, accesskit, actions, anchored, bounds, canvas, deferred,
+    div, point, prelude::*, px, size,
 };
 
 use super::icons::{Icon, icon};
@@ -93,14 +94,26 @@ pub struct Button {
     words: Option<SharedString>,
     hint: Option<SharedString>,
     size: Size,
-    /// An amber mark before its words: something needs a look.
-    marked: bool,
+    /// A sign before its words.
+    mark: Option<Mark>,
+    /// The second press of a double click is not for what takes its place.
+    once: bool,
     filled: bool,
     /// It opens something, whether that is open, and how far its arrow has turned over.
     unfolds: Option<(bool, f32)>,
     /// Seen only while the pointer is on the group of this name, or with the keyboard.
     within: Option<SharedString>,
+    focus: Option<FocusHandle>,
     press: Press,
+}
+
+/// What a sign before some words says of them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Something needs a look.
+    Amiss,
+    /// It all came out.
+    Done,
 }
 
 impl Button {
@@ -119,10 +132,12 @@ impl Button {
             words: None,
             hint: None,
             size: Size::Full,
-            marked: false,
+            mark: None,
+            once: false,
             filled: face == Face::Main,
             unfolds: None,
             within: None,
+            focus: None,
             press: Rc::new(press),
         }
     }
@@ -191,8 +206,18 @@ impl Button {
         self
     }
 
-    pub fn marked(mut self) -> Self {
-        self.marked = true;
+    pub fn mark(mut self, mark: impl Into<Option<Mark>>) -> Self {
+        self.mark = mark.into();
+        self
+    }
+
+    pub fn once(mut self) -> Self {
+        self.once = true;
+        self
+    }
+
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -208,7 +233,13 @@ impl RenderOnce for Button {
         let palette = theme::palette(window, cx);
         let touched = window.use_keyed_state((self.id.clone(), "touched"), cx, |_, _| false);
         let is_touched = *touched.read(cx);
-        let filled = self.filled;
+        let focus = self.focus.clone().unwrap_or_else(|| {
+            let focus = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| {
+                cx.focus_handle().tab_index(0).tab_stop(true)
+            });
+            focus.read(cx).clone()
+        });
+        let (filled, once) = (self.filled, self.once);
         let press = Rc::clone(&self.press);
         let assisted = Rc::clone(&self.press);
         let hint = self
@@ -240,12 +271,14 @@ impl RenderOnce for Button {
                 .items_center()
                 .gap(px(4.0))
                 .whitespace_nowrap()
-                .when(self.marked, |words| {
-                    words.gap(px(6.0 * scale)).child(icon(
-                        Icon::Warning,
-                        14.0 * scale,
-                        palette.warn,
-                    ))
+                .when_some(self.mark, |words, mark| {
+                    let (shape, color) = match mark {
+                        Mark::Amiss => (Icon::Warning, palette.warn),
+                        Mark::Done => (Icon::Done, palette.good),
+                    };
+                    words
+                        .gap(px(6.0 * scale))
+                        .child(icon(shape, 14.0 * scale, color))
                 })
                 .child(self.words.clone().unwrap_or_else(|| self.label.clone()))
                 .when_some(self.unfolds, |words, (_, turned)| {
@@ -257,11 +290,15 @@ impl RenderOnce for Button {
                 })
                 .into_any_element(),
         };
+        // An icon alone says what it does to the keyboard too.
+        let told = hint.clone().filter(|_| {
+            self.face == Face::Round && focus.is_focused(window) && window.last_input_was_keyboard()
+        });
         div()
             .id(self.id.clone())
             .role(Role::Button)
             .aria_label(self.label.clone())
-            .tab_index(0)
+            .track_focus(&focus)
             .flex()
             .flex_none()
             .items_center()
@@ -316,11 +353,31 @@ impl RenderOnce for Button {
                 window.prevent_default();
                 cx.stop_propagation();
             })
-            .on_click(move |_: &ClickEvent, window, cx| press(window, cx))
+            .on_click(move |click: &ClickEvent, window, cx| {
+                if !once || click.click_count() < 2 {
+                    press(window, cx);
+                }
+            })
             .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
                 assisted(window, cx);
             })
             .child(content)
+            .when_some(told, |button, words| {
+                // From inside its border.
+                let edge = px(-2.0);
+                let around = bounds(point(edge, edge), size(px(side), px(side)));
+                button.child(
+                    div().absolute().top_0().left_0().child(deferred(
+                        anchored()
+                            .position_mode(AnchoredPositionMode::Local)
+                            .attach(around, Anchor::TopCenter)
+                            .anchor(Anchor::BottomCenter)
+                            .offset(point(px(0.0), px(-6.0)))
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(words_on_a_card(words, &palette)),
+                    )),
+                )
+            })
             .with_spring(
                 (self.id.clone(), "face"),
                 SpringAnimation::new(TOUCH).to(is_touched),
@@ -408,23 +465,27 @@ impl Render for Hint {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(window, cx);
         // Room for the pointer, which would cover the words.
-        div().pt(px(14.0)).child(
-            div()
-                .caption()
-                .max_w(px(300.0))
-                .px(px(8.0))
-                .py(px(6.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(faded(
-                    palette.edge,
-                    if palette.contrast { 1.0 } else { 0.35 },
-                ))
-                .bg(palette.raised)
-                .text_color(palette.ink)
-                .child(self.0.clone()),
-        )
+        div()
+            .pt(px(14.0))
+            .child(words_on_a_card(self.0.clone(), &palette))
     }
+}
+
+fn words_on_a_card(words: SharedString, palette: &Palette) -> impl IntoElement + use<> {
+    div()
+        .caption()
+        .max_w(px(300.0))
+        .px(px(8.0))
+        .py(px(6.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(faded(
+            palette.edge,
+            if palette.contrast { 1.0 } else { 0.35 },
+        ))
+        .bg(palette.raised)
+        .text_color(palette.ink)
+        .child(words)
 }
 
 /// How the work goes, for screen readers: the picture itself says it to everyone else.

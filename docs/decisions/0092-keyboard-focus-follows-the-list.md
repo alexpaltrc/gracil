@@ -1,6 +1,7 @@
 # 0092 — Keep keyboard focus visible in the file list
 
 **Status:** Implemented.
+The list scrolls the same way, on GPUI's own focus, since [0095](0095-gpui.md) (2026-12-24).
 
 Tab and Shift+Tab scroll the list when the next control falls outside its visible area. The
 list still builds just the visible rows and a small buffer. When scrolling changes which

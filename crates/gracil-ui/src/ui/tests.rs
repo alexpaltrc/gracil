@@ -6,26 +6,29 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, Pixels, PlatformInput,
-    Size, TestAppContext, TestBackgroundExecutorExt as _, point, px, size,
+    AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
+    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Size, TestAppContext,
+    TestBackgroundExecutorExt as _, point, px, size,
 };
 use gracil_core::job::JobEvent;
 
 use gracil_core::queue::JobId;
 
 use super::picture::Pictures;
+use super::scene::{Notice, Scene};
 use super::theme::{Palette, Theme};
 use super::{MainWindow, MiniWindow, controls, larger_by, mini_size, theme};
 use crate::app::Gracil;
 use crate::settings::Settings;
 use crate::text::{Language, Text};
+use crate::unfinished::Unfinished;
 use crate::work::{Choice, Failure, Outcome, Sizes};
 
 const MAIN: Size<Pixels> = size(px(440.0), px(480.0));
 const FRAME: Duration = Duration::from_millis(8);
 
 const NAMES: [&str; 8] = [
-    "Atardecer en la playa.jpg",
+    "Atardecer en la playa.mov",
     "Vacaciones de verano con toda la familia en San Miguel de Allende y Guanajuato (última \
      noche, versión completa) 2026.mov",
     "Cumpleaños de Sofía.mp4",
@@ -371,6 +374,102 @@ fn every_control_is_reached_with_the_keyboard() {
     assert_eq!(stand.see(Gracil::always), None, "one to the left: ask");
     stand.press("left");
     assert_eq!(stand.see(Gracil::always), Some(Choice::Replace));
+}
+
+/// The keyboard goes into the choice for new files as it opens, and back to it as it closes.
+#[test]
+fn the_keyboard_keeps_its_place_in_the_setting() {
+    let mut stand = Stand::main();
+    stand.press("tab tab tab enter");
+    stand.settle();
+    stand.press("left escape");
+    stand.settle();
+    assert_eq!(stand.see(Gracil::always), None);
+    stand.press("enter");
+    stand.settle();
+    stand.press("left enter");
+    assert_eq!(stand.see(Gracil::always), Some(Choice::Replace));
+}
+
+/// The second press of a double click must not choose for a file that has not been seen yet.
+#[test]
+fn a_double_click_chooses_for_one_file() {
+    let mut stand = Stand::new(false, Palette::new(true, None), 1.0, None);
+    let ids = stand.add(3);
+    for id in &ids {
+        stand.compress(*id, 0.9);
+        stand.finish(*id, ready());
+    }
+    stand.settle();
+    let position = point(px(160.0), px(354.0));
+    let mut click = |click_count| {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        stand.input(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }));
+        stand.input(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }));
+        // There is no result to put in place here: whichever was chosen for is taken as saved.
+        stand.change(|gracil| {
+            for id in &ids {
+                let chosen = matches!(
+                    gracil.outcomes.get(id),
+                    Some(Outcome::Ready { placing, problem, .. }) if *placing || problem.is_some()
+                );
+                if chosen {
+                    gracil.outcomes.insert(*id, copied());
+                }
+            }
+        });
+        for _ in 0..30 {
+            stand.frame();
+        }
+        stand.see(|gracil| {
+            let placed =
+                |id: &&JobId| matches!(gracil.outcomes.get(id), Some(Outcome::Placed { .. }));
+            ids.iter().filter(placed).count()
+        })
+    };
+    assert_eq!(click(1), 1);
+    assert_eq!(click(2), 1, "chose for the next one too");
+    assert_eq!(click(1), 2);
+}
+
+/// What was left unfinished can be carried on with whatever else there is to say.
+#[test]
+fn unfinished_files_stay_on_offer() {
+    let mut stand = Stand::main();
+    let file = |name: &str| Unfinished {
+        path: PathBuf::from(name),
+        choice: None,
+    };
+    stand.change(|gracil| {
+        gracil.offered = vec![file("a.jpg"), file("b.jpg")];
+        gracil.no_files_found = Some(1);
+    });
+    assert!(stand.see(|gracil| Scene::of(gracil).offers()));
+}
+
+/// With results waiting there is always a way to the list, even after stopping the rest.
+#[test]
+fn the_list_is_reached_while_choosing() {
+    let mut stand = Stand::new(false, Palette::new(true, None), 1.0, None);
+    let ids = stand.add(4);
+    for id in &ids[..2] {
+        stand.compress(*id, 0.9);
+        stand.finish(*id, ready());
+    }
+    stand.change(Gracil::stop);
+    let notice = stand.see(|gracil| Scene::of(gracil).notice);
+    assert_eq!(notice, Some(Notice::Pending(2)));
 }
 
 #[test]

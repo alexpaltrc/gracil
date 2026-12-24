@@ -97,7 +97,7 @@ ARM64 is not built; it may be evaluated later but is not required.
 
 # 5. Primary technology stack
 
-Use: Rust, Iced, WGPU as the Iced renderer, FFmpeg, FFprobe, windows-rs for Windows-specific APIs,
+Use: Rust, GPUI (ADR 0095), FFmpeg, FFprobe, windows-rs for Windows-specific APIs,
 a lightweight native tray implementation where required, and jpegli for JPEG (§77.1). Gracil
 ships as a Windows installer published on GitHub (ADR 0086).
 
@@ -107,13 +107,13 @@ frontend.
 Use current stable versions at implementation time unless there is a documented compatibility
 reason not to.
 
-# 6. WGPU and video processing are separate systems
+# 6. Drawing and video processing are separate systems
 
-Do not conflate UI GPU rendering with video encoding. WGPU is responsible for rendering Gracil's
-interface. Video processing uses FFmpeg.
+Do not conflate drawing the interface with video encoding. GPUI draws Gracil's interface, with
+Direct3D 11 and DirectWrite. Video processing uses FFmpeg.
 
 On supported NVIDIA hardware NVDEC/CUDA may decode video and NVENC may encode video. These are
-independent from WGPU. Gracil choosing WGPU does not mean WGPU should implement video compression.
+independent from what draws the window.
 
 # 7. Repository and directory organization
 
@@ -151,7 +151,7 @@ abstraction should have a clear responsibility.
 - **gracil-core**: video jobs, scheduler, file metadata, FFmpeg command construction, FFprobe
   inspection, hardware capability detection, encoder backend selection, progress, pause/resume,
   cancellation, output naming, safe replacement, metadata preservation, error handling.
-- **gracil-ui**: Iced, WGPU, main window, Focus + Drawer interface, drag and drop, user-facing
+- **gracil-ui**: GPUI, main window, drag and drop, user-facing
   state, settings, tray mini-window UI.
 - **gracil-windows**: Windows APIs, single-instance behavior, IPC, process management, system tray
   integration, window positioning, filesystem replacement, Explorer integration support. It is
@@ -161,8 +161,8 @@ There is no shell-extension crate ([ADR 0058](decisions/0058-explorer-send-to-an
 File Explorer reaches Gracil through **Send to** and plain commands that start `gracil.exe`,
 written by gracil-windows.
 
-Most importantly: **gracil-core must not depend on Iced.** The compression engine must be usable
-without initializing Iced, WGPU or a visible window. This is required for background compression
+Most importantly: **gracil-core must not depend on GPUI.** The compression engine must be usable
+without initializing GPUI or a visible window. This is required for background compression
 initiated from File Explorer.
 
 # 9. Git from the beginning
@@ -232,7 +232,7 @@ undoing avoidable complexity.
 
 Do not introduce unnecessary abstractions, traits, generic layers, background services,
 dependencies or wrappers, speculative systems for features that do not exist, or duplicated
-functionality already handled well by Rust, Windows, Iced, WGPU, or FFmpeg. Abstractions should
+functionality already handled well by Rust, Windows, GPUI, or FFmpeg. Abstractions should
 solve current architectural problems or clearly defined near-term requirements.
 
 # 15. Dependency discipline
@@ -268,7 +268,7 @@ number-of-files limit.
 
 # 18. Idle resource usage
 
-When idle: CPU and GPU usage effectively idle; no continuous WGPU redraw loop; no unnecessary
+When idle: CPU and GPU usage effectively idle; no continuous redraw loop; no unnecessary
 polling; no unnecessary background worker; reasonable memory. Use event-driven behavior. Do not
 render at 60 FPS simply because the window exists. Measure idle resource consumption from the
 first prototypes.
@@ -400,88 +400,64 @@ for the replace-or-copy choice does nothing.
 # 30. Multiple files and UI philosophy
 
 The application internally has a queue/scheduler. The interface should NOT look like a
-traditional download manager with a dense permanent list. Gracil uses **Focus + Drawer**.
+traditional download manager with a dense permanent list. Gracil shows **one picture, and a list behind its
+count** (ADR 0096).
 
-# 31. Focus + Drawer design
+# 31. The picture that gets lighter (ADR 0096)
 
-The currently active video gets visual priority. The remaining queue stays visually quiet.
+The file being worked on gets all the attention. The rest of the queue stays quiet.
 
-```
-┌─────────────────────────────────────────┐
-│                 Gracil                  │
-│             Vacation.mp4                │
-│        ━━━━━━━━━━━━━━━────  68%         │
-│              Pause                      │
-│        8 videos  ·  Show files          │
-└─────────────────────────────────────────┘
-```
+- **The picture of the file stands in the middle**, and its own rounded outline is the progress of
+  the whole list, clockwise from the top. The picture shrinks inside it as the file is compressed.
+- **Files travel one way**: the ones that wait lie on the left, the ones done on the right. The
+  middle is never empty while there is work.
+- **One column of words with one large number** under it. While it works: the percentage, the count
+  (**3 of 8**) and the name of the file. When a file or the list is done: how much smaller it came
+  out, what was saved, the size before and after.
+- **At the end** the outline closes in green, then up to three of the pictures come together. What
+  was saved has a green check. When something needs attention, an amber sign says how many and the
+  main button is **Review files**.
+- **The foot is quiet**: pause always there, the choice for **New files** always there, adding
+  files, adding folders and stopping with the pointer over the window or the keyboard in use.
+- Dropping, choosing and pasting files work at any time. While files are dragged over the window
+  the outline grows in the accent color and the words say **Release to add**.
 
-The sketch is the original idea; the interaction model it shows IS final (§79). How it looks is
-decided by the ADRs below, and may still be refined.
+The count of files done is followed, once it is known well enough, by a coarse estimate of the time
+left (**3 of 8 · about 20 min left**), also in the mini-window, the tray's tip and the window's
+title while compressing (ADR 0069). Rounded to about 5, 10, 20, 30 or 45 minutes, then whole hours;
+it never goes up in small steps; hidden while paused, resting, waiting for the battery, while
+folders are being looked through, before three files are done and in the last two minutes. Worked
+out from each kind's bytes and measured pace, not from the count of files.
 
-Progress is a ring the marble fills clockwise, with pause/play and stop as symbols in its middle
-instead of the words in the sketch (ADR 0014, ADR 0038).
+# 32. The list
 
-*Update (ADR 0069):* the footer's count of files left is followed, once it is known well enough,
-by a coarse estimate of the time left ("12 files left, about 20 min · Show files"), also in the
-tray's tip and the window's title while compressing. Rounded to about 5, 10, 20, 30 or 45 minutes,
-then whole hours; it never goes up in small steps; hidden while paused, resting, waiting for the
-battery, while folders are being looked through, before three files are done and in the last two
-minutes. Worked out from each kind's bytes and measured pace, not from the count of files.
+The count is the door to the list: pressing it sends the picture to the corner, the words go beside
+it and the list rises to them; pressing it again, or **Esc**, undoes the same movement from
+wherever it is. When closed, the user should mostly forget a queue exists.
 
-*Update (ADR 0076):* the ring stays through everything that happens to a file: it fills as the file
-compresses, then holds how much smaller the file came out, then marks the batch's outcome. What it
-stands for is on a line above it, and how it goes or what to do next below it. The focus has two
-sizes, the ring in its middle or beside the words, and the window shows the one that fits. The line
-under the focus has **Show files** and two quiet icons for adding files or folders during work
-and in the open results list. At completion, **Show files** or **Review files** becomes the main
-button below the ring.
-The focus and the list are cards, as Windows 11 draws the surfaces content lies on; the
-focus lights up softly in the accent while files are dragged over the window. What answers a
-choice moves on springs (`motion.rs`).
+The list lets the user inspect the current set of files, remove individual removable items, and
+quickly clear removable files. Each row has the file's picture, name, sizes and state, and says
+everything about it, so a row is not picked to see it larger. Each saved result has a **Show in
+folder** button in its row, which selects the result in File Explorer and shows its saved path on
+hover. Pointing at a name shows the original path.
 
-# 32. Drawer behavior
+At completion, **New list** returns to the drop screen without affecting saved files. Additional
+files can be dropped on the completed view and join the list. Completed results are grouped by
+what needs attention, what was saved and what is unchanged, with nonempty group counts and
+attention shown first through **Review files**. **Retry** acts only on failed files in the
+attention group that can be tried at the same path. It keeps each file's captured saving choice and
+leaves successful and unchanged results alone (ADR 0089).
 
-**Show files** opens the file drawer (the list), which lets the user inspect the
-current set of files, remove individual removable items, and quickly clear removable files.
-Each saved result has a **Show in folder** button in its row. It selects the result in File Explorer
-and shows its saved path on hover. Selecting a row shows its full path above the list when there is room.
-The drawer is not visually dominant. When closed, the user should mostly forget a queue exists.
+The list opens and closes at once however long it is: only the rows in sight (and a few beyond)
+are built. Rows that need attention have room for instructions below the file. A closing list stops
+accepting input as soon as closing starts (ADR 0091). An open list takes all of the window but the
+picture and its words, and grows with it. In a short window the picture is smaller.
 
-At completion, **New batch** returns to the drop screen without affecting saved files. Additional
-files can be dropped on the completed view and join the list. Hovering with files keeps the ring
-visible and shows the drop instruction below it. Completed results are grouped as
-**Needs attention**, **Saved**, and **Unchanged**, with nonempty group counts and attention
-shown first through **Review files**. **Retry** acts only on failed files in the attention group
-that can be tried at the same path. It keeps each file's captured saving choice and leaves
-successful and unchanged results alone (ADR 0089).
-The drawer opens and closes at once however long the list is. Rows that need attention have
-room for instructions below the file. Only the rows in sight (and a few beyond) are built; the rest of the list is empty space of the
-right height, so the scroll bar stays true.
+# 32.1 Sizes (ADR 0036)
 
-The list and the space for the focus use the same animated progress when opening and closing.
-The closing list stops accepting input as soon as closing starts. Short windows tighten vertical
-spacing and leave full paths on the file and folder controls to make room for rows
-(ADRs 0091 and 0093).
-An open list takes all of the window but the small focus, and grows with it (ADRs 0056, 0076 and
-0088). The hide and folder actions use familiar icons with their full labels on hover.
-
-# 32.1 Picking a file, and the way back (ADR 0036)
-
-Clicking a file in the drawer shows it in the focus, and its row stays lightly marked. Picking is
-a temporary look, never a trap: clicking the same row again, closing the drawer, or clicking the
-quiet "‹ name · status" line under the picked file returns the focus to the work in progress.
-That line appears only while something is being compressed or a result waits for a choice, and
-it is not the picked file.
-
-*Update (ADR 0076):* while the list is open the focus is small, and the line is under the picked
-file there too.
-
-# 32.2 Sizes (ADR 0036)
-
-A result shows its size before and after next to its choices ("120 MB → 78 MB"). The drawer says
-whether the result needs saving or where it went. With two or more results the drawer shows
-their sum. The footer counts work left and links to the pending choices. Only files on the
+A result shows its size before and after next to its choices ("120 MB → 78 MB"). The list says
+whether the result needs saving or where it went. With results in, the words above the list show
+their sum. While choosing, a line links to the pending choices. Only files on the
 list count. Sizes are counted the
 way File Explorer counts them (1 KB = 1024 bytes). Every number, sizes and counts alike, is written
 the way Windows writes numbers for the user's region: its decimal mark and its digit grouping
@@ -644,31 +620,33 @@ part of cancellation.
 
 # 49. Main UI
 
-The empty state is immediately understandable: **Drop videos or images here**, with a way to
-choose files, and the **New files** pill at its foot (ADR 0055, ADR 0057); the list's line comes up
-with the first file. Folders can be dropped too. Avoid technical codec terms, terminal-like
+The empty state is immediately understandable: **Drop photos, videos or folders**, with a way to
+choose files and folders, and the **New files** choice at its foot (ADR 0055, ADR 0057). Avoid
+technical codec terms, terminal-like
 presentation, giant settings pages, dense tables, excessive borders, unnecessary navigation,
 advanced encoder controls and permanent diagnostic information.
 
-The window opens 440 by 480 (ADR 0076). **Esc** steps back, **Space** pauses and resumes,
+The window opens 440 by 480 and gets no smaller than 400 by 420. **Esc** steps back, **Space** pauses and resumes,
 **Ctrl+O** chooses files, **Ctrl+Shift+O** chooses folders, and **Ctrl+V** adds files or folders
 copied in File Explorer (ADR 0094). The start screen offers both pickers and explains the
 current saving choice. If there is work to resume and no current batch, **Resume** is the
 prominent action. Both pickers remain available.
-**Tab** and **Shift+Tab** move a focus ring through the
-window's controls and scroll the file list to keep the ringed control visible (ADR 0092).
-**Enter** or **Space** presses the ringed control, and the arrow keys move
-**New files** (ADR 0059). Gracil follows Windows' **Animation effects** and contrast themes
-(ADR 0061).
+**Tab** and **Shift+Tab** move a border through the
+window's controls and scroll the file list to keep the chosen control visible (ADR 0092).
+**Enter** or **Space** presses it, the arrow keys move
+**New files** (ADR 0059), and an icon reached with the keyboard shows what it does. Gracil follows
+Windows' **Animation effects**, contrast themes (ADR 0061) and text size, live, and screen readers
+can read both windows (ADR 0095).
 
 # 50. Design system
 
 Build reusable visual primitives and design tokens (spacing, corner radius, typography hierarchy,
 surface behavior, progress treatment, focus states, animation timing); they live in
-`crates/gracil-ui/src/style.rs` and `motion.rs`. The visual identity is Windows 11's own: Segoe UI
-Variable, Windows' colors and the user's accent, light or dark with Windows (ADR 0031), its
-contrast themes and **Animation effects** (ADR 0061), cards and movement on springs (ADR 0076).
-The interaction architecture stays independent from visual choices.
+`crates/gracil-ui/src/ui/` (`theme.rs`, `controls.rs`, `spring.rs`). The visual identity is Windows
+11's own: Segoe UI Variable in its three optical sizes, Mica, Windows' colors and the user's
+accent, light or dark with Windows (ADR 0031), its contrast themes and **Animation effects**
+(ADR 0061), and movement on springs (ADR 0096). Pictures, lines and icons end on whole pixels of
+the screen at every scale.
 
 # 50.1 Languages
 
@@ -677,14 +655,14 @@ The interaction architecture stays independent from visual choices.
 Gracil is available in English and Spanish and follows the Windows display language, with no
 language setting. All interface wording lives in one place, so each language stays complete.
 
-# 51. WGPU optimization
+# 51. Drawing only what changes
 
 No unnecessary continuous redraws. Measure idle GPU, idle CPU, idle memory and active UI overhead
 from early prototypes.
 
-*Update (ADR 0066):* only WGPU's Direct3D 12 code is built in, and no particular graphics card is
-asked for. Movements that only follow the work draw about thirty times a second; what answers the
-pointer draws every frame. Drawings that stopped moving are drawn once and kept.
+A window is drawn only while something in it changes, at the screen's own rate, and not at all at
+rest. No particular graphics card is asked for (ADR 0066); without one, Windows' own software device
+draws the window (ADR 0095).
 
 # 52. Single-instance behavior
 
@@ -757,17 +735,14 @@ A finished result can be decided in the mini-window itself, with the same **Repl
 copy** choices (§37.1), so opening the main window is never required. It shows the running file
 first; results that wait meanwhile are counted, then offered one at a time.
 
-*Update (ADR 0055):* the mini-window's dial pauses and resumes but has no stop; stopping is in the
+It pauses and resumes but has no stop; stopping is in the
 main window. When the tray icon turned to the warning color while no window was open, the
-mini-window opens on the file that went wrong.
+mini-window opens on the file that went wrong (ADR 0055).
 
-*Update (ADR 0066):* once the whole list is done, the mini-window shows the done view too: the
-weight of copies, space freed by replacements, and how the list went. **Open Gracil** opens the
-main window on the first problem when one needs attention. A Gracil started with Windows makes the mini-window only when the pointer first
-comes to the tray icon or files come.
-
-*Update (ADR 0076):* the mini-window shows the small focus, the same one the main window shows
-above an open list, with nothing drawn around it; its ring carries the finished list's check too.
+Once the whole list is done, the mini-window says how it went too, with the sizes before and after.
+**Open Gracil** opens the main window on the first problem when one needs attention (ADR 0066). It
+draws the same picture and words as the main window, small and side by side (ADR 0096), and is made
+each time it opens.
 
 Opening the main window hides the always-on-top mini-window, then restores or opens the
 main window and gives it focus.
@@ -867,7 +842,7 @@ File Explorer** (off for new installations), **Show Gracil in Send to** (ADR 005
 off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. Do not add GPU/CPU/codec
 selection, bitrate, FFmpeg arguments, thread count or advanced encoder configuration.
 
-In the main window, requested by the product owner: **New files**, a control showing the current default, opening a pill reading **Replace · Ask ·
+In the main window, requested by the product owner: **New files**, a control showing the current default, opening to **Replace · Ask ·
 Save copy** (ADR 0025, ADR 0060). **Save copy** is the default for new installations. Existing settings retain their choice, including
 **Ask** for older settings files without a valid choice. **Ask** lets the user decide after each file.
 The choice is captured when files are added. It stays with queued files and unfinished work,
@@ -968,10 +943,10 @@ section it points to says how it is now.
 - **M1 — Compression core**: bundled FFmpeg/FFprobe discovery, source inspection, NVIDIA
   capability detection, NVENC encoding, CPU fallback, optional GPU decoding, software decoding
   fallback, structured progress, temporary output, basic validation.
-- **M2 — Main application**: Iced, WGPU, main window, drag and drop, file picker, additive file
-  handling, multiple job records, scheduler, temporary Focus + Drawer.
+- **M2 — Main application**: main window, drag and drop, file picker, additive file
+  handling, multiple job records, scheduler.
 - **M3 — File management UX**: individual removal, Clear, active-job protection, output-mode
-  selection, polished Focus + Drawer.
+  selection.
 - **M4 — Safe output**: replace, save a copy, safe replacement, collision-safe names, metadata,
   stream and filesystem-metadata preservation, cancellation, pause/resume.
 - **M5 — Background architecture**: single instance, named-pipe IPC, background invocation, tray
@@ -1053,11 +1028,10 @@ The decisions (ADR 0034 unless named):
    its repository). Other formats are read inside Gracil (the `image` crate for WebP, TIFF and
    BMP) or by the hidden FFmpeg (HEIC, HEIF, AVIF); Windows' own WIC is not used. oxipng and a
    palette quantizer make PNGs; SSIMULACRA2 is measured inside Gracil (ADR 0068).
-5. **One list for every file**, the ring and the tray for the whole list. Files are worked on
+5. **One list for every file**, the progress and the tray for the whole list. Files are worked on
    side by side: one video, images beside it, the next file getting ready (ADR 0040). With more
-   than one file the ring is titled with how many it holds (**Compressing 24 files**), shows the
-   whole list's percentage, and never closes before the real end of the list; how it looks is
-   ADR 0076.
+   than one file the line around the picture and the percentage are the whole list's, and the line
+   never closes before the real end of the list; how it looks is ADR 0096.
 
 # 77.2 Video formats
 
@@ -1077,24 +1051,19 @@ handed to FFmpeg as a video and tried, never rejected up front (§2).
 *What the product owner asked for once Gracil was working, each now built; the ADR holds the
 reasons, and the section named holds the rule.*
 
-- **How much was saved, and the way back to the work**: sizes before and after, the list added
-  up, and a quiet line back from a picked file (ADR 0036, §32.1, §32.2).
+- **How much was saved**: sizes before and after, and the list added up (ADR 0036, §32.1).
 - **A list that opens at once**, however long (§32), and **numbers in the system's format**
-  (§32.2).
-- **A clear "done"**: when results were saved and none need attention or were stopped, the ring's
-  middle turns green with a check mark, with the weight of
-  copies, space freed by replacements, and how the list went. The main action under it opens
-  the results or the files that need attention (ADRs 0085 and 0089). A warning mark signals
-  files to review, a stop mark signals work set aside, and an equals sign signals unchanged sizes
-  (ADR 0094).
-- **A ring without its track** and no line between pause and stop (ADR 0038).
+  (§32.1).
+- **A clear "done"**: the line closes in green, the pictures come together, and the words say how
+  much smaller the files came out and how many were saved. Files to review, a stopped list and
+  unchanged sizes are said in words (ADRs 0089, 0094 and 0096).
 - **Several files at once, never in the way**: one video at a time, since one already fills the
   encoder; images several at a time on the processor beside it, fewer when they are very large;
   the next file got ready while the current one compresses, for every kind of file; more while
   the computer is idle, less as soon as the person works in other applications (ADR 0040, §26,
   §33).
-- **Carry on after closing**: files left unfinished are offered with **Continue** the next time
-  (ADR 0042). **Stop means stop**: the whole list at once, offered with **Continue**; Exit never
+- **Carry on after closing**: files left unfinished are offered with **Resume** the next time
+  (ADR 0042). **Stop means stop**: the whole list at once, offered with **Resume**; Exit never
   waits on a slow drive (ADR 0044).
 - **Never too hot**: Gracil holds the card it uses at about 70 °C with short unseen rests, never a
   stop to cool down (ADR 0043, ADR 0045, ADR 0046), and Intel and AMD cards are read too
@@ -1114,8 +1083,9 @@ reasons, and the section named holds the rule.*
 - **Robust with real files** (ADR 0064, §39, §40, §72), **speed** (ADR 0065, ADR 0067,
   ADR 0068, ADR 0070, ADR 0078), **quiet states in words and a lighter start** (ADR 0066),
   **a quiet time left** (ADR 0069, §31).
-- **The ring stays, and the window lays itself out around it** (ADR 0076, §31, §32, §55).
-- **A result carried out of the window**: a file put in place is dragged from its ring or its row
+- **An interface made again on GPUI**: the picture of the file that gets lighter, movement at the
+  screen's own rate, sharp text, Mica, screen readers (ADR 0095, ADR 0096, §31, §32, §50, §55).
+- **A result carried out of the window**: a file put in place is dragged from its picture or its row
   like a file from File Explorer, and what it is let go on gets a copy (ADR 0083).
 
 Not built: **compressing documents** (Word, Excel, PowerPoint, OpenDocument, PDF) by making the
@@ -1131,15 +1101,15 @@ core logic:
 - **Colors**: Windows 11's own and the user's accent, following Windows' light or dark theme with
   a soft fade, and its contrast themes (ADR 0031, ADR 0061).
 - **Typography**: Segoe UI Variable, as Windows 11 uses it.
-- **Layout and styling**: the ring, the large and small focus, cards (ADR 0076).
-- **Animation**: easing for what follows the work or the pointer, springs for what answers a
-  choice, nothing moving when Windows' **Animation effects** are off (ADR 0061, ADR 0076).
+- **Layout and styling**: the picture, its line and one column of words (ADR 0096).
+- **Animation**: springs that can turn back halfway for what moves, short fades for what changes,
+  nothing moving when Windows' **Animation effects** are off (ADR 0061, ADR 0096).
 - **Wording**: English and Spanish, kept together in `crates/gracil-ui/src/text.rs`
   (ADR 0011).
 
 They can still be refined, through an ADR like any other decision.
 
-# 79. Focus + Drawer is not temporary
+# 79. One picture, with the list behind it
 
 The interaction model is decided. Do not replace it with permanent queue tables, download-manager
 UI, full-window cards per video or complex navigation without explicit approval.
@@ -1151,16 +1121,16 @@ the simpler, more maintainable, testable, profilable and replaceable implementat
 
 # 81. Things you must not do silently
 
-Do not silently: change Iced; remove WGPU; replace FFmpeg; change H.265; expose advanced settings;
+Do not silently: change GPUI for another library; replace FFmpeg; change H.265; expose advanced settings;
 remove CPU fallback; remove hardware-decoding fallback; remove metadata preservation; change the
-safe-replace model; change how Gracil is distributed (ADR 0050); change Focus + Drawer into a
+safe-replace model; change how Gracil is distributed (ADR 0050); change the interface into a
 conventional queue; add a permanent Windows service; add startup execution; add analytics or
 telemetry; introduce cloud processing; upload videos anywhere; change versioning rules.
 
 *Update (ADR 0024):* startup execution was requested and added; see §53.
 
-*Update (ADR 0063):* Iced's processor renderer (tiny-skia) is built in as a fallback, used only
-when the graphics card can't draw the window. WGPU stays the renderer.
+*Update (ADR 0095):* the product owner decided the change from Iced and WGPU to GPUI, and the new
+interface (ADR 0096).
 
 *Update (ADR 0064):* the safe-replace model is kept and made stricter: an original that changed
 since it was compressed, or that is read-only, is never replaced (§39).

@@ -79,10 +79,20 @@ impl Gracil {
     /// Ends Gracil. Results nobody chose for are deleted; their originals stay as they were
     /// (ADR 0009).
     pub(super) fn leave(&self) -> ! {
-        match &self.leaving_with {
-            Some(list) => unfinished::save_now(list),
-            None => unfinished::save_now(&self.unfinished()),
-        }
+        let mut list = self
+            .leaving_with
+            .clone()
+            .unwrap_or_else(|| self.unfinished());
+        // What was still being put in place when leaving began is done by now.
+        let placed: HashSet<&PathBuf> = self
+            .queue
+            .jobs()
+            .iter()
+            .filter(|job| matches!(self.outcomes.get(&job.id), Some(Outcome::Placed { .. })))
+            .map(|job| &job.path)
+            .collect();
+        list.retain(|file| !placed.contains(&file.path));
+        unfinished::save_now(&list);
         if let Some(tray) = &self.tray {
             tray.remove();
         }
@@ -166,7 +176,8 @@ impl Gracil {
     pub(super) fn keep_unfinished(&mut self) {
         let likeness = (
             self.summary.left,
-            self.summary.waiting_for_choice,
+            // Those being put in place too: once there, they are finished.
+            self.summary.ready,
             self.queue.len(),
             self.offered.len(),
             self.looks.len(),

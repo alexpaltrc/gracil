@@ -1,6 +1,7 @@
 # 0094 — Clear batch states and paste from File Explorer
 
 **Status:** Implemented.
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); how a list ended is said in words.
 
 An empty list with unfinished work gives **Resume** the accent. Both pickers remain available,
 and an icon dismisses only the list of unfinished files. With an active or completed list,

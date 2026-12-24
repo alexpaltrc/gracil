@@ -97,6 +97,19 @@ impl Rect {
         Self::new(left, top, right - left, bottom - top).grown(-width / 2.0)
     }
 
+    /// In the middle of `frame` to the pixel, which its size gives way to.
+    fn centred_in(self, frame: Self, scale: f32) -> Self {
+        let side = |at: f32, room: f32, size: f32| {
+            let spare = ((room - size) * scale / 2.0).round() / scale;
+            (at + spare, room - 2.0 * spare)
+        };
+        let ((x, w), (y, h)) = (
+            side(frame.x, frame.w, self.w),
+            side(frame.y, frame.h, self.h),
+        );
+        Self::new(x, y, w, h)
+    }
+
     pub fn place(self) -> Div {
         div()
             .absolute()
@@ -105,6 +118,11 @@ impl Rect {
             .w(px(self.w.max(0.0)))
             .h(px(self.h.max(0.0)))
     }
+}
+
+/// The nearest width that is whole physical pixels, `scale` to each logical one.
+pub fn whole(width: f32, scale: f32) -> f32 {
+    (width * scale).round().max(1.0) / scale
 }
 
 /// Where the stage is: the room for the picture in the middle, and how far to its sides the piles
@@ -163,6 +181,14 @@ struct Actor {
     seen: Spring,
     /// How much of the picture has come in over the plain one, if it was slower to be had.
     drawn: Spring,
+}
+
+/// The line around the picture: where, how thick and how round.
+struct Frame {
+    rect: Rect,
+    width: f32,
+    corner: f32,
+    rests: bool,
 }
 
 #[derive(Default)]
@@ -476,14 +502,11 @@ impl Stage {
         let scale = window.scale_factor();
         let (mut behind, mut pictures) = (Vec::new(), Vec::new());
 
-        let whole = |rect: Rect, width: f32, rests: bool| {
-            if rests && (share <= 0.0 || share >= 1.0) {
-                rect.snapped(width, scale)
-            } else {
-                rect
-            }
-        };
+        let ends = share <= 0.0 || share >= 1.0;
         let middle = self.middle(header);
+        let frame = self.frame(header, scale);
+        // How far the files on their way out are from its middle.
+        let mut away = f32::INFINITY;
 
         let mut order: Vec<&Actor> = self.actors.iter().collect();
         order.sort_by_key(|actor| actor.layer);
@@ -501,14 +524,28 @@ impl Stage {
                 } else {
                     // The piles tuck in behind the picture as it goes, and are gone once there.
                     let tucked = stretch(share, 0.0, 0.5);
+                    // Between the picture and its line they would be seen in pieces.
+                    seen *= 1.0 - stretch(tucked, 0.0, 0.3);
                     let hidden = middle.unwrap_or(small).scaled(0.6);
                     let (x, y) = hidden.centre();
                     let hidden = Rect::around(x, y, rect.w.min(hidden.w), rect.h.min(hidden.h));
                     rect = rect.mixed(hidden, tucked);
-                    seen *= f32::from(tucked < 1.0);
                 }
             }
-            let rect = whole(rect, 0.0, actor.rests());
+            if ends && actor.rests() {
+                rect = match &frame {
+                    Some(frame) if frame.rests && actor.role == Role::Middle => {
+                        rect.centred_in(frame.rect.grown(-frame.width / 2.0), scale)
+                    }
+                    _ => rect.snapped(0.0, scale),
+                };
+            }
+            if matches!(actor.role, Role::Leaving { .. })
+                && let Some(frame) = &frame
+            {
+                let apart = (rect.centre().0 - frame.rect.centre().0).abs() - rect.w / 2.0;
+                away = away.min(apart);
+            }
             if seen > 0.0 {
                 let drawn = actor.drawn.value().clamp(0.0, 1.0);
                 let picture = actor.picture.as_ref();
@@ -542,31 +579,27 @@ impl Stage {
         let mut drawn = behind;
         let (line, track_seen) = (self.line.value(), self.track.value());
         let (lit, empty) = (self.lit.value(), self.empty.value());
-        if let Some(springs) = &self.frame.springs
+        if let Some(Frame {
+            rect: frame,
+            width,
+            corner,
+            ..
+        }) = frame
             && track_seen.max(lit) > 0.0
         {
-            let [x, y, w, h] = springs.map(|spring| spring.value());
-            let mut frame = Rect::new(x, y, w, h);
-            // Whole pixels wide at rest and on the way there, so it never thickens as it stops.
-            let pixels = |width: f32| (width * scale).round().max(1.0) / scale;
-            let mut width = pixels(LINE);
-            let rests = springs.iter().all(Spring::rests) && self.lit.rests();
-            if let Some((header, _)) = header {
-                let shape = (frame.w - 2.0 * GAP) / (frame.h - 2.0 * GAP).max(1.0);
-                frame = frame.mixed(header.fitting(shape).grown(4.0), share);
-                width = mix(width, pixels(2.0), share);
-            }
-            width = mix(width, pixels(1.5), empty * (1.0 - lit));
-            let frame = whole(frame.grown(6.0 * lit), width, rests);
-            let inner = CORNER.min((frame.w - 2.0 * GAP) * 0.12);
-            let corner = mix(inner + GAP, 8.0, share);
             let firmer = if palette.contrast { 1.0 } else { 0.55 };
             let track = super::theme::mix(palette.track, palette.edge, empty * firmer);
             let track = super::theme::mix(track, palette.accent, lit.clamp(0.0, 1.0));
+            // Where colors are few, how thick it is tells what is still to go.
+            let to_go = if palette.contrast && empty <= 0.0 && lit <= 0.0 {
+                whole(1.0, scale)
+            } else {
+                width
+            };
             drawn.push(outline(
                 frame,
                 corner,
-                width,
+                to_go,
                 1.0,
                 faded(track, track_seen.max(lit)),
             ));
@@ -589,15 +622,7 @@ impl Stage {
                 let (x, y) = frame.centre();
                 let color = super::theme::mix(palette.soft, palette.accent, lit.clamp(0.0, 1.0));
                 // Not while a file on its way out still covers its place.
-                let clear = self
-                    .actors
-                    .iter()
-                    .filter(|actor| matches!(actor.role, Role::Leaving { .. }))
-                    .map(|actor| {
-                        let away = (actor.rect().centre().0 - x).abs() - actor.w.value() / 2.0;
-                        stretch(away, 24.0, 96.0)
-                    })
-                    .fold(1.0, f32::min);
+                let clear = stretch(away, 24.0, 96.0);
                 drawn.push(
                     Rect::around(x, y + 4.0 * lit, 32.0, 32.0)
                         .place()
@@ -609,6 +634,44 @@ impl Stage {
         }
         drawn.extend(pictures);
         drawn
+    }
+
+    /// The line around the picture, as it is drawn.
+    fn frame(&self, header: Option<(Rect, f32)>, scale: f32) -> Option<Frame> {
+        let springs = self.frame.springs.as_ref()?;
+        let share = header.map_or(0.0, |(_, share)| share);
+        let (lit, empty) = (self.lit.value(), self.empty.value());
+        let [x, y, w, h] = springs.map(|spring| spring.value());
+        let mut rect = Rect::new(x, y, w, h);
+        // Whole pixels wide at rest and on the way there, so it never thickens as it stops.
+        let mut width = whole(LINE, scale);
+        if let Some((header, _)) = header {
+            let shape = (rect.w - 2.0 * GAP) / (rect.h - 2.0 * GAP).max(1.0);
+            rect = rect.mixed(header.fitting(shape).grown(4.0), share);
+            width = mix(width, whole(2.0, scale), share);
+        }
+        width = mix(width, whole(1.5, scale), empty * (1.0 - lit));
+        rect = rect.grown(6.0 * lit);
+        // Each side is sharp as soon as it stands still, whatever the others do.
+        let ends = (share <= 0.0 || share >= 1.0) && self.lit.rests();
+        let (across, down) = (
+            ends && springs[0].rests() && springs[2].rests(),
+            ends && springs[1].rests() && springs[3].rests(),
+        );
+        let sharp = rect.snapped(width, scale);
+        if across {
+            (rect.x, rect.w) = (sharp.x, sharp.w);
+        }
+        if down {
+            (rect.y, rect.h) = (sharp.y, sharp.h);
+        }
+        let inner = CORNER.min((rect.w - 2.0 * GAP) * 0.12);
+        Some(Frame {
+            rect,
+            width,
+            corner: mix(inner + GAP, 8.0, share),
+            rests: across && down,
+        })
     }
 
     /// Where the picture in the middle is, to press or carry it.
@@ -707,7 +770,7 @@ impl Actor {
             Role::Together(place) => {
                 // With words beside them they keep to their place.
                 let (large, small, apart) = match room.aside {
-                    Some(_) => (0.88, 0.7, 0.34),
+                    Some(_) => (0.86, 0.7, 0.34),
                     None => (0.78, 0.56, 0.24),
                 };
                 let size = [large, small, small][place.min(2)];

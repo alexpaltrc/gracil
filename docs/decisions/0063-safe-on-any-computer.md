@@ -1,6 +1,7 @@
 # 0063 — Safe on any computer: laptops, sleep, memory and quiet when idle
 
 **Status:** Accepted, built (2026-10-14).
+The window without a graphics card is drawn as [0095](0095-gpui.md) says (2026-12-24).
 
 *Update (2026-10-14), item 7:* the memory limit holds the tools alone, not Gracil with them. With
 Gracil inside it, tools using a lot made one of Gracil's own allocations fail, which ends a Rust

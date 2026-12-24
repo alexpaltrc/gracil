@@ -2,6 +2,8 @@
 
 **Status:** Accepted, built (2026-10-04). Asked for by the product owner (spec §77.3). Adds spec
 §32.1 and §32.2.
+Picking a file, items about the way back to the work, is superseded by
+[0096](0096-the-picture-gets-lighter.md) (2026-12-24); the sizes stay.
 
 **Context.** After a long list there was no way to know how much room Gracil had freed: a result
 said "35% smaller" until it was placed, then only "Replaced" or "Copy saved", and nothing added

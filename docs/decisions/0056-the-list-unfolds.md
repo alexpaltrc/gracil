@@ -3,6 +3,8 @@
 **Status:** Accepted, built (2026-10-06); its look changed by [ADR 0076](0076-the-ring-stays.md)
 (2026-11-16), where an open list takes the room. Asked for by the product owner. Follows up
 [0055](0055-natural-first-use.md), which left it for later.
+Superseded by [0096](0096-the-picture-gets-lighter.md) (2026-12-24), where the picture and the words
+make room for the list.
 
 *Updated by [ADR 0088](0088-window-and-batch-review.md).* The drawer and focus use one
 animation progress, including the space between them.

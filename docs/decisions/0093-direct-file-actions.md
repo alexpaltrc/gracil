@@ -2,6 +2,7 @@
 
 **Status:** Implemented.
 Add and recovery controls are extended by [0094](0094-clear-batch-states-and-paste.md).
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); what people can do stays.
 
 The start card shows the current saving behavior and offers a quiet folder picker beside
 the file picker. Both use the saving choice captured when the picker opened. A drag over an

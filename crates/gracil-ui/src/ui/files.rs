@@ -12,7 +12,7 @@ use super::controls::{Button, Hint, tell};
 use super::icons::Icon;
 use super::picture;
 use super::scene;
-use super::stage::{Rect, outline, portrait};
+use super::stage::{Rect, outline, portrait, whole};
 use super::theme::{self, Letters, Palette, faded};
 use crate::app::Gracil;
 use crate::work::{Choice, Outcome};
@@ -424,7 +424,13 @@ fn thumbnail(
         () if !job.state.is_finished() && share > 0.0 => Some((palette.accent, share)),
         () => None,
     };
-    let around = Rect::around(WIDE / 2.0, tall / 2.0, w + 8.0, h + 8.0).snapped(2.0, scale);
+    let line = whole(2.0, scale);
+    let to_go = if palette.contrast {
+        whole(1.0, scale)
+    } else {
+        line
+    };
+    let around = Rect::around(WIDE / 2.0, tall / 2.0, w + 8.0, h + 8.0).snapped(line, scale);
     div()
         .relative()
         .flex_none()
@@ -441,8 +447,8 @@ fn thumbnail(
         ))
         .when_some(color, |place, (color, share)| {
             place
-                .child(outline(around, 8.0, 2.0, 1.0, faded(palette.track, 1.0)))
-                .child(outline(around, 8.0, 2.0, share, faded(color, 1.0)))
+                .child(outline(around, 8.0, to_go, 1.0, faded(palette.track, 1.0)))
+                .child(outline(around, 8.0, line, share, faded(color, 1.0)))
         })
         .into_any_element()
 }

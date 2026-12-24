@@ -3,6 +3,7 @@
 **Status:** Implemented. Updated by [ADR 0087](0087-tray-and-result-location.md) for the
 mini-window and the location of saved results, and by [ADR 0088](0088-window-and-batch-review.md)
 for the timing of the saving choice and the results list.
+Text size is followed live since [0095](0095-gpui.md) (2026-12-24).
 
 New installations save lighter copies next to the originals. Existing settings retain their
 choice. If an older settings file has no valid save choice, Gracil still asks. Replacement

@@ -6,6 +6,7 @@ and §55.
 Updated by ADRs 0085 and [0093](0093-direct-file-actions.md).
 Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
 Batch marks and paste are updated by [0094](0094-clear-batch-states-and-paste.md).
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); the getting ready no longer breathes.
 
 *Updated by [ADR 0085](0085-copies-first.md).* Already-small files have a plain status.
 

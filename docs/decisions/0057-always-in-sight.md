@@ -3,6 +3,7 @@
 **Status:** Accepted, built (2026-10-06); superseded in part by ADR 0058 (2026-10-07), below. Display details revised in [0084](0084-saving-results.md).
 Asked for by the product owner. Reverses item 2 of [0055](0055-natural-first-use.md) as far as
 the **Always** pill goes; back to what [0025](0025-always-replace-or-copy.md) first decided.
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); the choice for **New files** opens in place.
 
 **Superseded in part** by [ADR 0058](0058-explorer-send-to-and-main-menu.md) (2026-10-07): File
 Explorer's words no longer follow **Always**; the running Gracil applies it to what File Explorer

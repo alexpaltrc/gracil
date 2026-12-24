@@ -10,7 +10,7 @@ start `gracil.exe`; no Gracil code runs inside `explorer.exe` (ADR 0058).
  2nd launch of gracil.exe ─────────────────────────────┤
                                                        ▼
  ┌──────────────────────── gracil.exe ─────────────────────────┐
- │ gracil-ui        Iced daemon: windows, tray, scheduler, pace │
+ │ gracil-ui        GPUI app: windows, tray, scheduler, pace    │
  │ gracil-windows   mutex, pipe server, tray, suspend, replace  │
  │ gracil-core      jobs, probe, search, encode, images, finish │
  └───────────────────────────────┬─────────────────────────────┘
@@ -23,9 +23,8 @@ start `gracil.exe`; no Gracil code runs inside `explorer.exe` (ADR 0058).
 | Crate | Kind | Responsibility | Introduced |
 |---|---|---|---|
 | `gracil-core` | lib | Job state model and the list (`queue`), output naming, FFprobe inspection, capability detection, the quality search, FFmpeg argument construction, progress parsing, image compression, output validation, leftovers. No UI dependency. Its `testing` module, behind the `test-support` feature, gives every crate's tests their temporary folders. | M0 |
-| `gracil-windows` | lib | Everything that needs Windows itself (`windows-sys`): single-instance mutex, named-pipe IPC, process suspend/resume, `ReplaceFileW`, the tray, taskbar geometry, colors and accessibility settings, temperature, idleness, power and processor limits, drawing with Direct3D 12 (ADR 0066), the window's icon, File
-Explorer's Send to shortcut and main menu (the `windows` crate for their few COM calls). The only crate allowed `unsafe`. | M4/M5 |
-| `gracil-ui` | bin `gracil` | Iced + WGPU application: main window (Focus + Drawer), mini-window, settings, the scheduler and its pace, wiring core ↔ Windows layer. | M2 |
+| `gracil-windows` | lib | Everything that needs Windows itself (`windows-sys`): single-instance mutex, named-pipe IPC, process suspend/resume, `ReplaceFileW`, the tray, taskbar geometry, colors and accessibility settings, temperature, idleness, power and processor limits, the pictures File Explorer shows of files, the window's icon, File Explorer's Send to shortcut and main menu (the `windows` crate for their few COM calls). The only crate allowed `unsafe`. | M4/M5 |
+| `gracil-ui` | bin `gracil` | GPUI application (ADR 0095): main window, mini-window, settings, the scheduler and its pace, wiring core ↔ Windows layer. | M2 |
 
 Crates are created when they get real content, not ahead of time.
 
@@ -87,25 +86,35 @@ ADR 0065, then the card with software decoding, full then essential, then `libx2
 without a card: `libx265` full, then essential). See
 [`../development/ffmpeg.md`](../development/ffmpeg.md).
 
-**The window.** `gracil-ui` is an Iced daemon. `app` holds the state and reacts to messages; it is a
-folder, with one file per subject (the list, the scheduler, what is shown about the list, the
-windows, the colors, the keys, leaving). `view` draws Focus + Drawer from that state alone, laid
-out to fit the window (`dial` draws the ring through everything it shows: the work with its
-controls, how much smaller a file came out, and the finished list's check, ADR 0076; `card` the
-surface the focus lies on), `work` runs the engine and each compression on their own threads and
-reports back as messages, `style` holds every design token, and `text` every word shown, in
-English and Spanish (ADR 0011). `motion` moves everything that moves, easing or on a spring, and
-stills it all when Windows' **Animation effects** are off; `appear` brings a new view in,
-`reveal` unfolds the list, and `focus` moves the keyboard's ring through the controls (ADR 0059);
-`style` follows Windows' accent and contrast themes (ADR 0031, ADR 0061). Gracil reads Windows' text size at startup (ADR 0085). `data` writes Gracil's small text files whole or
+**The window.** `gracil-ui` is a GPUI application with one entity, `Gracil` (`app/`), that holds the
+state and does everything: the list (`list`), the scheduler (`scheduler`), what is shown about the
+list (`summary`), what the person asks for (`commands`), the windows and the tray (`windows`),
+leaving (`leaving`). Both windows are views that observe it (`ui/main_window`, `ui/mini_window`).
+
+What is on screen is worked out in three steps, so it can be tested without a window. `ui/scene`
+turns the state into a `Scene`: which file is in the middle, which wait and which are done, how far
+the line goes and every word. `ui/stage` keeps one object per picture and sends it to its place in
+the new scene on springs (`ui/spring`), so a picture always goes from where it is to where it
+belongs, also when it changes its mind halfway; `ui/words` lets the old words go before the new
+ones come. A window asks for the next frame only while something moves (ADR 0096).
+
+`ui/files` is the list, of which only the rows in sight exist; `ui/picture` asks File Explorer for
+the pictures of what is on screen, away from the window; `ui/controls` holds the buttons and the
+keys; `ui/theme` the colors and letters, following Windows' theme, accent, contrast themes, text
+size and **Animation effects** live (ADR 0031, ADR 0061); `ui/icons` the icons; and `text` every word
+shown, in English and Spanish (ADR 0011). `ui/tests` draws both windows off the screen and saves
+pictures of every moment ([Development setup](../development/setup.md)).
+
+`work` runs the engine and each compression on their own threads and its news reaches the app
+through channels that are awaited. `data` writes Gracil's small text files whole or
 not at all. Paths given on the command line or forwarded by a later launch are queued like dropped
 files. A finished result follows the saved preference or waits in its temporary file for the user to choose;
 `work::place` then calls `gracil_core::output` on its own thread, with
 `gracil_windows::replace_file` (`ReplaceFileW`) for the swap (ADR 0009). A result put in place can
-be carried out of the window: `carry` turns a press and move on its ring or row into
+be carried out of the window: a press and move on its picture or row becomes
 `gracil_windows::carry_out`, where Windows leads the drag with a copy (ADR 0083).
 
-**Closing and exiting.** Closing a window hides it; the process keeps running in the tray. Only
+**Closing and exiting.** Closing a window lets it go; the process keeps running in the tray. Only
 the tray menu's Exit quits. A process started from Explorer that never showed a window exits by
 itself when its work is finished (spec §53, §54.1); one started with Windows stays (ADR 0024).
 
@@ -117,31 +126,21 @@ picture or tooltip would change. Exit with work running or waiting opens the win
 confirmation; with nothing running it cancels nothing and leaves at once. If the tray can't be
 created, closing the window behaves as Exit.
 
-**Mini-window.** A click on the tray icon opens a second Iced window (`view::mini`), undecorated,
-always on top and off the taskbar (ADR 0021). Making a window takes about half a second, showing
-one a few hundredths, so it is made once, hidden, two seconds after start (or at the first click),
-or, for a Gracil resting in the tray since Windows started, only once the pointer comes to the
-icon or files come (ADR 0066); closing only hides it; while hidden it draws nothing. `gracil_windows::place_near_tray` puts it
-against the taskbar's edge on the icon's screen each time it is shown. The app keeps
-its `window::Id` apart from the main window's, so closing it never counts as closing Gracil, and
-drag-and-drop tracks which window files hover over. Losing focus hides the mini-window without
+**Mini-window.** A click on the tray icon opens a second window, undecorated,
+always on top and off the taskbar (ADR 0021). It is made each time it opens, which takes about
+50 ms, and let go when it closes. `gracil_windows::place_near_tray` puts it
+against the taskbar's edge on the icon's screen. Losing focus closes the mini-window without
 acknowledging a tray warning (ADR 0087). Automatic opening from Explorer is off for new settings,
 stored in `settings.rs` (`settings.txt` in the data folder), and toggled from the tray menu. A
 finished result can be decided in it as in the main window.
 
-**Opening without white.** Iced's windows have no class background, so Windows shows a new one white
-until its first WGPU frame is presented, and cloaking doesn't help (presents to a cloaked window are
-discarded). Both windows therefore open hidden and are shown parked at -20000
-(`gracil_windows::park`). `listen_raw` counts their `RedrawRequested` events; after three frames, 50
-ms after the first one (a window with nothing moving draws only one), or 3 s at the latest (logged
-when it happens), the main window returns to its remembered screen position and the mini-window is placed by
-the tray (`Gracil::reveal`, `Gracil::bring_into_view`, in `app/windows.rs`). The system font list,
-which Iced reads on its first text, is loaded on a thread at start-up so a cold first frame is
-quicker. Normal main-window moves are saved locally after dragging settles, or when closing.
-Windows' monitor work area keeps the restored window reachable after a monitor change.
+**Opening without white.** GPUI shows a window once its first frame is ready, in Windows' colors
+already, so nothing is hidden or parked meanwhile. Normal main-window moves are saved locally after
+dragging settles, or when closing. Windows' monitor work area keeps the restored window reachable
+after a monitor change.
 
-**Always.** The main window's foot holds a three-way pill (`pill.rs`, a small custom widget that
-slides its stone itself) for `settings.always`: replace, ask, or save a copy. When files are added,
+**Always.** The main window's foot holds the choice for **New files**, `settings.always`: replace,
+ask, or save a copy. It opens in place. When files are added,
 Gracil captures an explicit request (`--replace`, `--save-copy`) or the current preference.
 Completion uses the job's captured choice. With **Ask**, the user decides when the file is ready
 (ADRs 0025 and 0088). An `--explorer` request uses the same preference when it arrives (ADR 0058).

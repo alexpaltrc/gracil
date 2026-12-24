@@ -420,6 +420,7 @@ impl Gracil {
         let Some(taken) = self.cleared.take() else {
             return;
         };
+        self.no_files_found = None;
         let jobs = taken.iter().map(|taken| taken.job.clone()).collect();
         let restored: HashSet<JobId> = self.queue.restore(jobs).into_iter().collect();
         for taken in taken {

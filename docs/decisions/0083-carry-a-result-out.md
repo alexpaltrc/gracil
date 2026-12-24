@@ -1,6 +1,7 @@
 # 0083 — Carry a result out of the window
 
 **Status:** Accepted, built (2026-11-23). Decided by the product owner. Display details revised in [0084](0084-saving-results.md).
+Results are dragged from their picture or row since [0096](0096-the-picture-gets-lighter.md).
 
 **Context.** Once a file is done, the next thing is often to send it somewhere: a chat, an email,
 another folder. That meant opening File Explorer and finding the file. Moving the file itself,

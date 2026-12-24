@@ -6,54 +6,48 @@ What's new in each version of Gracil.
 
 ### New
 
+- **A new interface, made from scratch.** The picture of your photo or video is now the progress: a
+  line fills around it, and it gets lighter as it is compressed. Files wait on the left and rest
+  on the right once done. At the end, the pictures come together and one number says how much
+  smaller everything is, for example **−63%**.
+- Everything moves as smoothly as your screen allows, always from where it was to where it goes,
+  and you never have to wait for it: press again halfway and it turns around.
+- Sharper text at every size, and the soft look of Windows 11's own apps behind the window.
+- Screen readers can read Gracil: how the work goes, every button and every file.
+- If you change the text size in Windows, Gracil follows at once, without restarting.
 - Copy photos, videos or folders in File Explorer and press **Ctrl+V** to add them to Gracil.
-
-- A file that is done can be dragged straight out of Gracil, from its ring or from the list, into
+- A file that is done can be dragged straight out of Gracil, from its picture or from the list, into
   a folder, a chat or an email, just like a file in File Explorer. It gets a copy, and your file
-  stays where it is. Once the whole list is done, dragging the ring takes every file at once.
+  stays where it is. Once the whole list is done, dragging the pictures takes every file at once.
 
 ### Improved
 
-- Add files or folders to a batch from the two icons below the ring. The folder search keeps
-  both pickers available and tells you when it finds no photos or videos.
-- The ring shows when a batch needs review, was stopped or left sizes unchanged. **Resume**
-  is easy to find when you reopen Gracil with work left over. Once new files arrive,
-  **New batch** keeps them separate from the previous list.
-
-- Choose folders directly from the start screen. The screen tells you how new files will be saved.
-- Open a saved file's location from its own row. **To save** jumps to the next result that needs
-  a decision. The result shows the saving actions available for it.
-- When you drag more files onto a batch, the ring stays visible and a short note tells you when
-  to release them. Starting a new batch offers **Undo** for the previous list.
-- Gracil comes as a Windows installer. Uninstall from Settings to remove its shortcuts and File
+- Every file in the list shows its picture, and says right there how much smaller it is or, if
+  something went wrong, what to do.
+- To open the list, press the count, such as **3 of 8**. Press it again to close it.
+- Gracil opens in about two thirds of the time and uses about half the memory.
+- New installations save smaller copies beside the originals. **New files**, at the bottom right,
+  changes how the next files are saved, and Gracil remembers your choice.
+- Choose folders directly from the start screen. Gracil tells you how new files will be saved, and
+  if it finds no photos or videos.
+- When a list ends, files are grouped by what needs your attention, what was saved and what stayed
+  the same. **Review files** takes you to the problems. Once you've fixed them, **Retry** runs just
+  the files it can try again.
+- **Show in folder** finds a saved file in File Explorer.
+- With several results waiting for you, one button saves them all, and says how many.
+- **New list** starts again and offers **Undo** for the previous one. **Resume** is easy to find
+  when you reopen Gracil with work left over. **Stop all** has its own button.
+- The small window next to the clock closes when you switch to another window, and shows about how
+  long is left. For new installations, it no longer opens by itself when you compress from File
+  Explorer; you can turn that on by right-clicking Gracil next to the clock.
+- Gracil remembers where you left its window.
+- Gracil comes as a Windows installer. Uninstall it from Settings to remove its shortcuts and File
   Explorer commands. Gracil keeps your preferences.
-- **Save copy** and **Replace original** apply to the file in view. Batch actions show how many
-  files they affect. **New files** sets how the next files you add will be saved.
-- **New batch** brings you back to the drop screen. Finished files are grouped by what was
-  saved, what stayed unchanged, and what needs your attention.
-- **Review files** takes you to the problems in a finished batch. Once you've fixed them,
-  **Retry** runs just the files it can try again.
-- The start screen says you can drop folders. Gracil tells you if it finds no photos or
-  videos, even when you already have files in the list.
-- New installations save smaller copies beside the originals. Gracil remembers how you chose to save.
-- **Show files** opens the finished list. The summary shows the weight of the copies and the space
-  freed by replacing originals. Files that need attention explain what to do right in the list.
-- Select a saved result in the list and use **Show in folder** to find it in File Explorer.
-- The mini-window closes when you switch to another window. For new installations, automatic
-  opening from File Explorer starts off. Gracil remembers your preference and follows Windows text size.
-- **Show files** counts results waiting to be saved. Picking a row shows its path.
-  **Stop all** has its own button, and exiting lists what will happen to unfinished work.
 
 ### Fixed
 
-- **Open Gracil** brings the main window forward and hides the mini-window.
-- The main window remembers where you left it, and the file list closes smoothly.
-- A finished batch with problems keeps its saved results visible and says which files need review.
-- Short windows leave more room for the file list. When the list closes, its buttons stop
-  responding immediately.
-- Full paths appear after a short hover so they don't cover the results as the file list opens.
-- When you use Tab in the file list, it scrolls to keep the focused button in view. Removing a
-  row clears its keyboard focus.
+- **Open Gracil** brings the main window forward and hides the small one.
+- When you use Tab in the list, it scrolls to keep the button you are on in view.
 
 ## 1.1 (2026-11-17)
 

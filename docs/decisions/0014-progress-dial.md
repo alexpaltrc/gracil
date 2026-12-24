@@ -4,6 +4,8 @@
 unchanged. The track and the line between the buttons are no longer drawn (ADR 0038), and
 [ADR 0076](0076-the-ring-stays.md) (2026-11-16) makes the ring one drawing through everything that
 happens to a file.
+Superseded by [0096](0096-the-picture-gets-lighter.md) (2026-12-24): the picture of the file and
+the line around it took the place of the dial.
 
 **Context.** The video in focus showed a thin progress bar with **Pause** and **Cancel** written
 under it. The product owner wants a cleaner window with more personality and even fewer words,

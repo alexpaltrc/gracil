@@ -14,7 +14,7 @@ the originals.
 [**Download for Windows 11**](https://github.com/alexpaltrc/gracil/releases/latest) ·
 [How it works](docs/how-gracil-works.md) · [Questions](docs/faq.md)
 
-<img src="docs/images/gracil.png" width="880" alt="Gracil's window three times: compressing six files, a video that came out 67% smaller with Replace and Save copy, and the finished list with a green check mark">
+<img src="docs/images/gracil.png" width="880" alt="Gracil's window three times: a list being compressed, a video that came out 63% smaller with Save copy and Replace original, and the finished list with how much smaller everything is">
 
 </div>
 
@@ -44,8 +44,8 @@ keep working.
 to see what really works, and picks the fastest. Without one, it uses the processor, just as well.
 
 🪟 **It feels like part of Windows.** Windows 11's own colors, your accent color, light and dark
-mode, contrast themes, **Animation effects**, and **Text size** at startup. It can be used entirely from the
-keyboard, in English or Spanish, with numbers written the way your region writes them.
+mode, the soft Mica material, contrast themes, **Animation effects** and **Text size**, all followed
+live. It can be used entirely from the keyboard or with a screen reader, in English or Spanish, with numbers written the way your region writes them.
 
 🔒 **Private.** No account or internet connection is needed. The Windows installer includes
 Gracil's tools and licenses. Gracil keeps its settings in its own folder.
@@ -56,15 +56,14 @@ Gracil is meant to have nothing to learn: one window, one list, one choice. The 
 you don't have to think about.
 
 <p align="center">
-<img src="docs/images/list.png" width="440" alt="A finished video waiting for a choice, above the list of files with what each one saved">
+<img src="docs/images/list.png" width="440" alt="The finished list: one file that needs attention with what to do, above the saved ones with how much smaller each came out">
 </p>
 
-- One ring follows a file from start to end. A marble rolls around it as the file compresses,
-  then the ring closes and says how much smaller the file came out. A check mark appears when the
-  batch saved files and has nothing to review or resume. Other marks signal files to review,
-  a stopped batch or unchanged sizes. The summary shows how much the copies weigh and how much space replacing
-  originals freed. **Show files** opens the list. If any files need attention, **Review files**
-  opens that group and lets you retry eligible files after fixing the problem.
+- The picture of your file is the progress: a line fills around it and it gets lighter as it is
+  compressed. Files wait on the left and rest on the right once done. At the end, the pictures come
+  together under one number: how much smaller everything is.
+- Press the count, **3 of 8**, to open the list. If any files need attention, **Review files**
+  opens it on them, says what to do and lets you retry after fixing the problem.
 - A finished file can be dragged straight out of the window, into a folder, a chat or an email,
   like a file in File Explorer.
 - To add files or folders, drop them, choose them in Gracil, or copy them in File Explorer and
@@ -73,22 +72,22 @@ you don't have to think about.
   continues there.
 - The time left is a calm *about 20 min*. It comes down as the work goes on, and never creeps up
   minute by minute.
-- **Clear** has an **Undo**. **Stop** keeps every unfinished file, ready to carry on, even after
+- **Clear list** has an **Undo**. **Stop all** keeps every unfinished file, ready to carry on, even after
   restarting the computer.
 - Videos keep their recording date, orientation, chapters, subtitles and the extra details
   iPhones record. Photos keep where and when they were taken, and which way is up.
 - iPhone photos (HEIC) become JPEGs, and every video becomes an MP4, so the result opens
   everywhere. Videos are stored in 10-bit, which keeps skies smooth instead of banded.
-- When something goes wrong there is no message box: a small **!** next to the file says what
-  happened and what to do.
+- When something goes wrong there is no message box: what happened and what to do is written
+  under the file.
 - A list of tens of thousands of files opens as quickly as a short one, and the window only
   redraws while something in it moves.
 
 ## Compress from File Explorer
 
 Select videos, photos or whole folders, then right-click and choose **Send to → Gracil**. Gracil
-puts itself there the first time it opens. At the foot of its window, open **New files**
-to choose **Replace**, **Ask** or **Save copy** for files that finish next.
+puts itself there the first time it opens. At the bottom right of its window, choose **Replace**,
+**Ask** or **Save copy** for the next files you add.
 
 ## Download
 
@@ -101,7 +100,7 @@ Gracil isn't signed, so the first time Windows may warn about it: choose **More 
 ## Building
 
 Gracil is written in Rust, in three crates: a compression engine that knows nothing about
-windows, the app (Iced, drawn with Direct3D 12), and everything Gracil asks of Windows itself.
+windows, the app (GPUI, drawn with Direct3D 11), and everything Gracil asks of Windows itself.
 
 ```powershell
 .\scripts\check.ps1       # formatting, Clippy and every test
@@ -118,7 +117,7 @@ decision and why: [docs/specification.md](docs/specification.md) and
 [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Gracil is built on [FFmpeg](https://ffmpeg.org), [jpegli](https://github.com/google/jpegli),
-[Iced](https://iced.rs), [WGPU](https://wgpu.rs) and Microsoft's
+[GPUI](https://github.com/zed-industries/gpui) and Microsoft's
 [windows-rs](https://github.com/microsoft/windows-rs). It never sends anything anywhere.
 
 ## License

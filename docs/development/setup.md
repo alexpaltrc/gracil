@@ -45,7 +45,23 @@ and never puts itself in File Explorer or in the start with Windows.
 
 The interface follows the Windows display language. To check the other language, set
 `GRACIL_LANGUAGE` to `en` or `es` before running (ADR 0011). In the same way, `GRACIL_THEME` set
-to `light` or `dark` shows the other theme without changing Windows'.
+to `light`, `dark` or `contrast` shows another theme, and `GRACIL_TEXT_SCALE` (such as `1.5`) another
+text size, without changing Windows'.
+
+## Pictures of the interface
+
+The tests in `crates/gracil-ui/src/ui/tests.rs` draw both windows off the screen with the real
+letters and renderer. Two that are skipped by default save what they draw in the folder
+`GRACIL_CAPTURES` (ADR 0095):
+
+```powershell
+$env:GRACIL_CAPTURES = "$env:TEMP\gracil"; mkdir $env:GRACIL_CAPTURES
+cargo test -p gracil-ui captures -- --ignored   # every moment, theme and scale
+cargo test -p gracil-ui films -- --ignored      # every change of the window, every 40 ms
+```
+
+`GRACIL_ONLY` saves only those whose name contains it, and `GRACIL_PICTURES` names a folder of
+pictures (`0.png`, `1.png`…) to use as the files' own.
 
 To time the real app, `cargo run --profile timing -p gracil-ui` builds one as fast as a release
 that still runs beside the Gracil in daily use (ADR 0078). A development build is slower at

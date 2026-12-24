@@ -221,9 +221,12 @@ impl Scene {
             next: gracil.also_waiting(job.id, PILE),
             done: gracil.recent(PILE, Some(job.id)),
             // The rest of the list is one press away.
-            notice: base
-                .notice
-                .or((gracil.queue.len() > 1).then_some(Notice::Listed)),
+            notice: match base.notice {
+                None | Some(Notice::Unfinished(_)) if gracil.queue.len() > 1 => {
+                    Some(Notice::Listed)
+                }
+                notice => notice,
+            },
             ..base
         };
         match outcome {
@@ -292,7 +295,13 @@ impl Scene {
                 None => text.ask_on_intake,
             }
             .to_owned(),
-            notice: base.notice.filter(|notice| *notice != Notice::NothingFound),
+            // That is said above, and leaves room for what can be carried on with.
+            notice: match base.notice {
+                Some(Notice::NothingFound) => {
+                    (!gracil.offered.is_empty()).then_some(Notice::Unfinished(gracil.offered.len()))
+                }
+                notice => notice,
+            },
             ..base
         }
     }
@@ -371,7 +380,7 @@ impl Scene {
         let headline = text.headline(finished, stopped);
         let base = Self {
             moment: Moment::Finished,
-            done: gracil.recent(3, None),
+            done: gracil.recent(PILE, None),
             tone: if finished.failed > 0 {
                 Tone::Amiss
             } else if clean && smaller > 0 {
@@ -402,6 +411,11 @@ impl Scene {
                 ..base
             };
         }
+        // Whatever came last, the picture is of a file that was saved.
+        let centre = base
+            .centre
+            .filter(|id| base.done.contains(id))
+            .or(base.done.first().copied());
         let change = text.change(sizes);
         // Copies take room of their own; only replacing frees any.
         let whole = match text.space_freed(finished) {
@@ -428,10 +442,12 @@ impl Scene {
                 (None, false, true) if finished.failed > 0 => text.need_attention(finished.failed),
                 (None, false, true) => headline,
             },
+            centre,
+            // As light as it was on its way, until the others join it.
             weight: if alone {
                 weight_after(sizes.smaller_by())
             } else {
-                1.0
+                1.0 - ON_THE_WAY
             },
             line: alone.then_some(1.0),
             ..base
@@ -483,6 +499,11 @@ impl Scene {
         self.moment == Moment::Empty && matches!(self.notice, Some(Notice::Unfinished(_)))
     }
 
+    /// The one file that pulling the picture carries out, unless it is all of them.
+    pub fn carries(&self) -> Option<JobId> {
+        self.centre.filter(|_| self.done.len() < 2)
+    }
+
     /// Everything in one sentence, for screen readers.
     pub fn sentence(&self) -> String {
         [&self.big, &self.name, &self.note]
@@ -516,7 +537,7 @@ fn notice(gracil: &Gracil) -> Option<Notice> {
         Some(Notice::Cleared)
     } else if gracil.no_files_found.is_some() {
         Some(Notice::NothingFound)
-    } else if gracil.interrupted() && !gracil.offered.is_empty() {
+    } else if gracil.interrupted() && !gracil.offered.is_empty() && pending == 0 {
         // Carrying on comes first; the words above say what needs attention.
         Some(Notice::Unfinished(gracil.offered.len()))
     } else if attention > 0 && gracil.queue.len() > 1 {

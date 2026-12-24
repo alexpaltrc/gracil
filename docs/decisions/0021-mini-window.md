@@ -3,6 +3,8 @@
 **Status:** Accepted, built (2026-10-03). Changes point 2 of [0020](0020-tray.md): a click on the
 tray icon now shows the mini-window instead of the main window.
 Updated by ADR 0085.
+How it is made and drawn is changed by [0095](0095-gpui.md) and
+[0096](0096-the-picture-gets-lighter.md) (2026-12-24).
 
 *Updated by [ADR 0085](0085-copies-first.md).* The mini-window is quieter and its automatic opening includes minimized main windows.
 

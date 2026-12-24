@@ -3,6 +3,7 @@
 **Status:** Implemented. The folder button moved from the footer to each saved row in
 [ADR 0093](0093-direct-file-actions.md).
 The completion marks are extended by [0094](0094-clear-batch-states-and-paste.md).
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24); what people can do stays.
 
 In a short main window, tighten the vertical spacing first. The selected result's folder button
 moves into the footer and shows the full saved path on hover instead of adding a line above the

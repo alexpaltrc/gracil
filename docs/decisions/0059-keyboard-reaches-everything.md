@@ -2,6 +2,7 @@
 
 **Status:** Accepted, built (2026-10-07). From the 1.0 review. Extends item 10 of
 [0055](0055-natural-first-use.md). List focus updated by [0092](0092-keyboard-focus-follows-the-list.md).
+The look and the movement are now those of [0096](0096-the-picture-gets-lighter.md) (2026-12-24): a border around the button, instead of a ring.
 
 **Context.** ADR 0055 gave Gracil a few keys (Esc, Space, Ctrl+O), "what the pointer can do, a
 little faster". Everything else needed a pointer: **Replace** and **Save copy**, **Continue**, the

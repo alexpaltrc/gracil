@@ -6,6 +6,8 @@ Drawer (spec §31, §79). Changes the look decided in [ADR 0038](0038-a-ring-wit
 [ADR 0039](0039-a-clear-done.md) and [ADR 0056](0056-the-list-unfolds.md).
 Updated by ADRs 0085, 0088, 0091 and [0093](0093-direct-file-actions.md).
 The status row and completion marks are updated by [0094](0094-clear-batch-states-and-paste.md).
+Superseded by [0096](0096-the-picture-gets-lighter.md) (2026-12-24): the picture of the file took
+the place of the ring, and there are no cards.
 
 *Updated by [ADR 0085](0085-copies-first.md).* The completion button opens the list from the focus.
 

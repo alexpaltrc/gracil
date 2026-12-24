@@ -4,6 +4,8 @@
 window and the tray say in each state, and of what Gracil does while nobody is looking at it. Not
 tried by running Gracil yet (see Consequences).
 Updated by ADRs 0085 and 0087.
+How windows open and draw is changed by [0095](0095-gpui.md) (2026-12-24): nothing hidden is kept
+waiting, and movement goes at the screen's own rate.
 
 *Updated by [ADR 0085](0085-copies-first.md).* The list shows each problem beside its file. The completion summary reports copies and freed space.
 

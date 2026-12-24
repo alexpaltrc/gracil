@@ -9,7 +9,7 @@ them in and it makes them smaller while they look the same. Rust workspace, Wind
   sections before changing behavior; section 81 lists what must never change silently.
 - Architecture: `docs/architecture/overview.md`. Decisions: `docs/decisions/` (add an ADR rather
   than silently reversing one).
-- `gracil-core` must never depend on Iced, WGPU or any windowing crate.
+- `gracil-core` must never depend on GPUI or any windowing crate.
 - `unsafe` is denied workspace-wide; only Windows-integration crates may opt in, with documented
   safety comments.
 - Versioning, changelog style and commit rules: `docs/development/versioning.md`.
@@ -36,7 +36,7 @@ them in and it makes them smaller while they look the same. Rust workspace, Wind
 | Path | Contents |
 |---|---|
 | `crates/gracil-core` | The compression engine: pure Rust, also built and tested on Linux |
-| `crates/gracil-ui` | The app: windows, tray, mini-window (Iced + WGPU, DX12) |
+| `crates/gracil-ui` | The app: windows, tray, mini-window (GPUI, drawn with Direct3D 11) |
 | `crates/gracil-windows` | Windows integration; the only crate allowed `unsafe` |
 | `scripts/` | `check.ps1` / `check.sh` (checks), `stage-installer.ps1` (bundles the FFmpeg pinned in `ffmpeg.psd1`), `installer.ps1` / `installer.iss` (the release or Gracil Dev installer), `update.ps1` (installs Gracil Dev), `build-jpegli.ps1`, `licenses.ps1`, `icons.ps1`, `release-notes.ps1` (a release's notes from the changelog), `cloud-setup.sh` (prepares a cloud session) |
 | `.github/workflows/` | `check.yml` (checks on Windows and Linux), `release.yml` (a release's Windows installer, from a pushed tag) |
