@@ -523,6 +523,21 @@ fn the_last_file_lands_before_the_end() {
     assert_eq!(end.weight, weight);
 }
 
+/// A file on a slower drive may land after those that came later: it is the one shown then.
+#[test]
+fn a_file_still_landing_is_the_one_shown() {
+    let mut stand = Stand::main();
+    let ids = stand.add(2);
+    for id in &ids {
+        stand.compress(*id, 0.9);
+        stand.finish(*id, ready());
+        stand.change(|gracil| gracil.lands_for_test(*id, Choice::SaveCopy));
+    }
+    stand.change(|gracil| gracil.outcomes.insert(ids[1], copied()));
+    let now = stand.see(Scene::of);
+    assert_eq!((now.moment, now.centre), (Saying::Working, Some(ids[0])));
+}
+
 /// Pressing the picture pauses, in the mini-window too.
 #[test]
 fn the_picture_pauses_in_the_mini_window() {

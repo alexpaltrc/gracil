@@ -217,7 +217,7 @@ leaving, and the file is compressed again the next time you carry on.
 Every compressed video is an MP4 (see "One format: MP4" below). When that gives it a new name,
 Gracil shows the new format after the sizes, for example **120 MB → 78 MB · MP4**. Replacing
 then creates `IMG_0042.mp4` and removes `IMG_0042.MOV`. If an `IMG_0042.mp4` already exists
-there, Gracil doesn't offer to replace and says why; you can still save a copy.
+there and you choose to replace, Gracil replaces nothing and says why; you can still save a copy.
 
 Good to know: because the name changes, other apps that remembered the old file (for example a
 video editing project, or a playlist) won't find it under its old name. If that matters for a
@@ -551,8 +551,8 @@ Gracil never writes over your video while it works.
 - If you (or another program) change a file while Gracil compresses it, Gracil notices before
   putting anything in its place. It leaves your file as it is now, lets the compressed version go,
   and says so. Add the file again to compress the new version.
-- A file marked read-only is never replaced, and Gracil never takes the mark off. Gracil doesn't
-  offer to replace it, says why, and you can still **Save copy**.
+- A file marked read-only is never replaced, and Gracil never takes the mark off. If you
+  choose to replace it, Gracil leaves it as it is and says why, and you can still **Save copy**.
 - Before compressing, Gracil makes sure it can save files in the folder, by making an empty file
   there and removing it at once. If the folder doesn't take new files, Gracil says so straight
   away instead of after the whole compression.

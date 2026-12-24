@@ -10,6 +10,11 @@ works](how-gracil-works.md) explains everything in more depth.*
 Download and run the `Gracil-<version>-setup.exe` installer from **Releases** on GitHub.
 Gracil is free and open source and requires 64-bit Windows 11.
 
+If you have version 1.1 from its zip, first right-click Gracil next to the clock and
+choose **Prepare to delete Gracil**, then run the installer. Your settings start afresh. To keep
+them, before you delete the old folder and with Gracil closed, copy its `data` folder into
+`%LOCALAPPDATA%\Programs\Gracil`.
+
 ## Windows warned me before opening Gracil. Is it safe?
 
 Windows can warn about unsigned programs. Gracil's code is public, and GitHub builds its installer

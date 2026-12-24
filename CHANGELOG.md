@@ -42,7 +42,9 @@ What's new in each version of Gracil.
   Explorer; you can turn that on by right-clicking Gracil next to the clock.
 - Gracil remembers where you left its window.
 - Gracil comes as a Windows installer. Uninstall it from Settings to remove its shortcuts and File
-  Explorer commands. Gracil keeps your preferences.
+  Explorer commands; your preferences stay in its folder. If you have 1.1 from its zip, first
+  right-click Gracil next to the clock and choose **Prepare to delete Gracil**, and then run the
+  installer. Your settings start afresh.
 
 ### Fixed
 

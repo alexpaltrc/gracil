@@ -319,6 +319,8 @@ pub(super) struct Tally {
     active: BTreeSet<JobId>,
     choosing: Arc<BTreeSet<JobId>>,
     replaceable: Arc<BTreeSet<JobId>>,
+    /// Being put where they were chosen to go.
+    placing: BTreeSet<JobId>,
     finished: BTreeSet<JobId>,
     attention: BTreeSet<JobId>,
     /// The first file of the round the parts were counted for.
@@ -395,6 +397,7 @@ impl Tally {
                 &mut self.compressing,
                 &mut self.video_compressing,
                 &mut self.active,
+                &mut self.placing,
                 &mut self.finished,
                 &mut self.attention,
             ] {
@@ -411,6 +414,7 @@ impl Tally {
                 compressing && part.kind == Some(Kind::Video),
             ),
             (&mut self.active, part.is(JobState::is_active)),
+            (&mut self.placing, part.ready && !part.choosing),
             (&mut self.finished, part.is(JobState::is_finished)),
             (&mut self.attention, part.attention),
         ] {
@@ -657,7 +661,12 @@ impl Gracil {
         self.working()
             .or_else(|| self.job(summary.first_waiting_for_choice))
             .or_else(|| self.job(summary.next_to_compress))
-            .or_else(|| self.job(self.last_chosen))
+            .or_else(|| {
+                // One on a slower drive may still be landing after those chosen later.
+                let placing = &self.tally.placing;
+                let last = self.last_chosen.filter(|id| placing.contains(id));
+                self.job(last.or(placing.last().copied()).or(self.last_chosen))
+            })
             .or_else(|| self.job(summary.last_finished))
     }
 
