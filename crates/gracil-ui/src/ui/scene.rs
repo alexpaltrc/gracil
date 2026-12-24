@@ -258,6 +258,15 @@ impl Scene {
 
     fn empty(gracil: &Gracil, base: Self) -> Self {
         let text = gracil.text;
+        // Nothing added here could be compressed, so that comes before asking for files.
+        if let Some(reason) = cannot_start(gracil) {
+            return Self {
+                big: text.cannot_start.to_owned(),
+                note: reason.to_owned(),
+                tone: Tone::Amiss,
+                ..base
+            };
+        }
         let looking = gracil.gathering > 0;
         let big = if looking {
             text.looking
@@ -500,6 +509,17 @@ fn notice(gracil: &Gracil) -> Option<Notice> {
     }
 }
 
+/// Why nothing can be compressed, when part of Gracil is not where it should be.
+fn cannot_start(gracil: &Gracil) -> Option<&'static str> {
+    if crate::place::inside_zip() {
+        Some(gracil.text.inside_zip)
+    } else if matches!(gracil.engine, EngineState::Unavailable) {
+        Some(gracil.text.ffmpeg_missing)
+    } else {
+        None
+    }
+}
+
 /// A file's state in a few words, with why when something is wrong.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
@@ -538,11 +558,7 @@ pub fn status(gracil: &Gracil, job: &Job) -> Status {
             EngineState::Starting | EngineState::Ready(_) => Status::plain(text.waiting),
             EngineState::Unavailable => Status {
                 label: text.cannot_start.into(),
-                reason: Some(if crate::place::inside_zip() {
-                    text.inside_zip
-                } else {
-                    text.ffmpeg_missing
-                }),
+                reason: cannot_start(gracil),
             },
         },
         // A file kept only online comes down first, at the connection's pace (ADR 0066).
