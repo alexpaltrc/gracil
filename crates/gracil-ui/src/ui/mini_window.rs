@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 use gpui::{
-    App, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyDownEvent, Render,
-    Role, Subscription, Window, div, prelude::*, px,
+    App, Context, Div, DragMoveEvent, Entity, ExternalPaths, FocusHandle, KeyDownEvent, Pixels,
+    Render, Role, Size, Subscription, Window, div, prelude::*, px, size,
 };
 
 use super::controls::{
@@ -16,20 +16,31 @@ use super::scene::{Moment, Scene, Tone};
 use super::spring::Spring;
 use super::stage::{Rect, Room, Stage};
 use super::theme::{self, Letters, Palette};
+use super::words::Words;
 use crate::app::Gracil;
 use crate::work::Choice;
 
-const ROOM: Room = Room {
-    middle: Rect::new(20.0, 22.0, 72.0, 72.0),
-    aside: None,
-};
+/// How large the window is for text this much larger than usual.
+pub fn mini_size(scale: f32) -> Size<Pixels> {
+    size(
+        px((326.0 + 180.0 * (scale - 1.0)).round()),
+        px((44.0 + 72.0 * scale).round()),
+    )
+}
+
+fn room(scale: f32) -> Room {
+    let top = (f32::from(mini_size(scale).height) - 72.0) / 2.0;
+    Room {
+        middle: Rect::new(20.0, top.floor(), 72.0, 72.0),
+        aside: None,
+    }
+}
 
 pub struct MiniWindow {
     gracil: Entity<Gracil>,
     focus: FocusHandle,
     stage: Stage,
-    words: Spring,
-    subject: Option<(Moment, Option<gracil_core::queue::JobId>, bool)>,
+    said: Words,
     controls: Spring,
     pointed: bool,
     held_over: bool,
@@ -53,8 +64,7 @@ impl MiniWindow {
             gracil,
             focus,
             stage: Stage::new(),
-            words: Spring::light(1.0),
-            subject: None,
+            said: Words::new(),
             controls: Spring::light(0.0),
             pointed: false,
             held_over: false,
@@ -97,21 +107,12 @@ impl MiniWindow {
         let wanted = self.pointed || window.last_input_was_keyboard();
         self.controls.send(f32::from(wanted), now);
         let lit = self.held_over;
+        let room = room(theme::text_scale(cx));
         let mut moving = self.gracil.clone().update(cx, |gracil, cx| {
-            self.stage.follow(scene, gracil, ROOM, lit, cx)
+            self.stage.follow(scene, gracil, room, lit, cx)
         });
-        let subject = scene.subject();
-        if self
-            .subject
-            .replace(subject)
-            .is_some_and(|before| before != subject)
-        {
-            self.words.put(0.0);
-        }
-        self.words.send(1.0, now);
-        for spring in [&mut self.words, &mut self.controls] {
-            moving |= spring.moves(now, still);
-        }
+        moving |= self.said.follow(scene, now, still);
+        moving |= self.controls.moves(now, still);
         if moving {
             window.request_animation_frame();
         }
@@ -121,13 +122,11 @@ impl MiniWindow {
     fn choices(&self, scene: &Scene, cx: &App) -> Option<Div> {
         let gracil = &self.gracil;
         let state = gracil.read(cx);
-        let id = scene
-            .centre
-            .filter(|&id| scene.moment == Moment::Choosing && state.is_waiting(id))?;
-        let can_replace = state
-            .outcomes
-            .get(&id)
-            .is_some_and(|outcome| outcome.can_choose(Choice::Replace));
+        let id = scene.centre.filter(|_| scene.moment == Moment::Choosing)?;
+        let can_replace = state.outcomes.get(&id).is_some_and(|outcome| {
+            // Once chosen they go away as they were.
+            !state.is_waiting(id) || outcome.can_choose(Choice::Replace)
+        });
         let choose = |choice| tell(gracil, move |gracil, cx| gracil.choose(id, choice, cx));
         let text = state.text;
         Some(
@@ -149,6 +148,7 @@ impl MiniWindow {
     fn words(&self, scene: &Scene, palette: &Palette, cx: &App) -> Div {
         let text = self.gracil.read(cx).text;
         let choices = self.choices(scene, cx);
+        let fresh = self.said.seen();
         let big = if self.held_over {
             text.release_to_add.to_owned()
         } else {
@@ -166,9 +166,9 @@ impl MiniWindow {
             .flex()
             .flex_col()
             .justify_center()
-            .opacity(self.words.value().clamp(0.0, 1.0))
             .child(
                 div()
+                    .opacity(self.said.number_seen())
                     .map(|big| {
                         if number {
                             big.figure().steady()
@@ -177,12 +177,13 @@ impl MiniWindow {
                         }
                     })
                     .text_color(if amiss { palette.warn } else { palette.ink })
-                    .pr(px(64.0))
+                    .pr(px(64.0 * theme::icon_scale(cx)))
                     .child(big),
             )
             .when(!scene.name.is_empty(), |words| {
                 words.child(
                     div()
+                        .opacity(fresh)
                         .body()
                         .steady()
                         .pr(px(if number { 0.0 } else { 40.0 }))
@@ -193,13 +194,14 @@ impl MiniWindow {
                 )
             })
             .map(|words| match choices {
-                Some(choices) => words.child(choices),
+                Some(choices) => words.child(choices.opacity(fresh)),
                 None if scene.note.is_empty() => words,
                 None => words.child(
                     div()
+                        .opacity(fresh)
                         .caption()
                         .steady()
-                        .pr(px(36.0))
+                        .pr(px(36.0 * theme::icon_scale(cx)))
                         .text_color(palette.soft)
                         .line_clamp(2)
                         .child(scene.note.clone()),
@@ -219,7 +221,7 @@ impl Render for MiniWindow {
         let can_pause = paused || state.being_worked_on() > 0;
         let seen = self.controls.value().clamp(0.0, 1.0);
         let gracil = &self.gracil;
-        let stage = self.stage.draw(None, scene.tone, &palette, window);
+        let stage = self.stage.draw(None, &palette, window);
         let which = (scene.done.len() < 2).then_some(scene.centre).flatten();
         let pulled = self
             .stage
@@ -312,7 +314,7 @@ impl Render for MiniWindow {
             .child(controls::progress(&scene))
             .children(stage)
             .children(pulled)
-            .child(self.words(&scene, &palette, cx))
+            .child(self.words(&self.said.said(&scene), &palette, cx))
             .child(corner)
             .when(can_pause, |mini| {
                 mini.child(

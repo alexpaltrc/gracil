@@ -15,14 +15,13 @@ use gracil_core::queue::JobId;
 
 use super::picture::Pictures;
 use super::theme::{Palette, Theme};
-use super::{MainWindow, MiniWindow, controls};
+use super::{MainWindow, MiniWindow, controls, larger_by, mini_size, theme};
 use crate::app::Gracil;
 use crate::settings::Settings;
 use crate::text::{Language, Text};
 use crate::work::{Choice, Failure, Outcome, Sizes};
 
 const MAIN: Size<Pixels> = size(px(440.0), px(480.0));
-const MINI: Size<Pixels> = size(px(326.0), px(116.0));
 const FRAME: Duration = Duration::from_millis(8);
 
 const NAMES: [&str; 8] = [
@@ -61,14 +60,15 @@ impl Stand {
             cx.new(|_| Gracil::new(Text::get(Language::Spanish), settings))
         });
         let shown = gracil.clone();
+        let text = cx.update(|cx| theme::text_scale(cx));
         let window: AnyWindowHandle = if mini {
-            cx.open_headless_window(MINI, |window, cx| {
+            cx.open_headless_window(mini_size(text), |window, cx| {
                 cx.new(|cx| MiniWindow::new(shown, window, cx))
             })
             .unwrap()
             .into()
         } else {
-            cx.open_headless_window(MAIN, |window, cx| {
+            cx.open_headless_window(MAIN + larger_by(text), |window, cx| {
                 cx.new(|cx| MainWindow::new(shown, window, cx))
             })
             .unwrap()
@@ -101,7 +101,31 @@ impl Stand {
     }
 
     fn add(&mut self, files: usize) -> Vec<JobId> {
-        let ids = self.change(|gracil| {
+        let ids = self.add_plain(files);
+        self.show_pictures();
+        ids
+    }
+
+    /// The first files get a picture each.
+    fn show_pictures(&mut self) {
+        let ids = self.see(|gracil| {
+            gracil
+                .queue
+                .jobs()
+                .iter()
+                .map(|job| job.id)
+                .collect::<Vec<_>>()
+        });
+        for (at, id) in ids.into_iter().take(24).enumerate() {
+            let picture = sample(at);
+            self.cx.update(|cx| Pictures::put(id, picture, cx));
+        }
+        self.change(|_| ());
+    }
+
+    /// Files with no picture of their own.
+    fn add_plain(&mut self, files: usize) -> Vec<JobId> {
+        self.change(|gracil| {
             let name = |at: usize| match NAMES.get(at) {
                 Some(name) => (*name).to_owned(),
                 None => format!("Foto {at}.jpg"),
@@ -114,12 +138,7 @@ impl Stand {
                 .iter()
                 .map(|job| job.id)
                 .collect::<Vec<_>>()
-        });
-        for (at, id) in ids.iter().take(24).enumerate() {
-            let picture = sample(at);
-            self.cx.update(|cx| Pictures::put(*id, picture, cx));
-        }
-        ids
+        })
     }
 
     fn compress(&mut self, id: JobId, fraction: f64) {
@@ -347,7 +366,7 @@ fn captures() {
 
 type Moment = (&'static str, fn(&mut Stand));
 
-const MOMENTS: [Moment; 11] = [
+const MOMENTS: [Moment; 13] = [
     ("1-vacia", |_| {}),
     ("2-comprimiendo", |stand| working(stand, 8, 3)),
     ("3-lista", |stand| {
@@ -372,6 +391,15 @@ const MOMENTS: [Moment; 11] = [
         stand.change(|gracil| gracil.show_list(None));
     }),
     ("8-final-uno", |stand| finished(stand, 1, false)),
+    ("9-salir", |stand| {
+        working(stand, 8, 3);
+        stand.change(|gracil| gracil.confirming_exit = true);
+    }),
+    ("a-sin-miniatura", |stand| {
+        let ids = stand.add_plain(3);
+        stand.compress(ids[0], 0.4);
+        stand.change(|gracil| gracil.show_list(None));
+    }),
     ("mini-1-comprimiendo", |stand| working(stand, 4, 1)),
     ("mini-2-elegir", |stand| {
         let ids = stand.add(1);
@@ -428,4 +456,213 @@ fn the_middle_is_never_empty() {
         stand.frame();
         assert!(middle(&mut stand), "empty {frame} frames after the last");
     }
+}
+
+/// `GRACIL_CAPTURES=<folder>` saves every change of the window, a picture every 40 ms.
+#[test]
+#[ignore = "saves pictures to look at"]
+fn films() {
+    let folder = PathBuf::from(std::env::var("GRACIL_CAPTURES").unwrap());
+    let only = std::env::var("GRACIL_ONLY").unwrap_or_default();
+    for (theme, dark) in [("claro", false), ("oscuro", true)] {
+        for (name, prepare, change) in FILMS {
+            let name = format!("{theme}-{name}");
+            if !name.contains(&only) {
+                continue;
+            }
+            let mini = name.contains("mini");
+            let mut stand = Stand::new(mini, Palette::new(dark, None), 1.0, Some(Choice::SaveCopy));
+            prepare(&mut stand);
+            stand.settle();
+            let folder = folder.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            for at in 0..30 {
+                change(&mut stand, at);
+                stand
+                    .picture()
+                    .save(folder.join(format!("{:04}.png", at * 40)))
+                    .unwrap();
+                for _ in 0..5 {
+                    stand.frame();
+                }
+            }
+        }
+    }
+}
+
+/// How the window stands before, and what happens at each picture.
+type Film = (&'static str, fn(&mut Stand), fn(&mut Stand, usize));
+
+const FILMS: [Film; 14] = [
+    (
+        "1-entran",
+        |_| {},
+        |stand, at| {
+            if at == 1 {
+                let ids = stand.add(8);
+                stand.compress(ids[0], 0.02);
+            }
+        },
+    ),
+    ("2-siguiente", |stand| working(stand, 8, 3), next),
+    (
+        "3-abre-lista",
+        |stand| working(stand, 8, 3),
+        |stand, at| {
+            if at == 1 {
+                stand.change(|gracil| gracil.show_list(None));
+            }
+        },
+    ),
+    ("4-cierra-lista", list_shown, |stand, at| {
+        if at == 1 {
+            stand.press("escape");
+        }
+    }),
+    (
+        "5-se-arrepiente",
+        |stand| working(stand, 8, 3),
+        |stand, at| match at {
+            1 => stand.change(|gracil| gracil.show_list(None)),
+            5 => stand.press("escape"),
+            9 => stand.change(|gracil| gracil.show_list(None)),
+            _ => {}
+        },
+    ),
+    ("6-termina", |stand| working(stand, 8, 7), last),
+    (
+        "7-lista-nueva",
+        |stand| finished(stand, 8, false),
+        |stand, at| {
+            if at == 1 {
+                stand.gracil.update(&mut stand.cx, |gracil, cx| {
+                    gracil.act(cx, |gracil, cx| gracil.clear(true, cx));
+                });
+            }
+        },
+    ),
+    (
+        "8-guardar",
+        |stand| working(stand, 8, 3),
+        |stand, at| match at {
+            1 => stand.press("shift-tab enter"),
+            12 => stand.press("left"),
+            20 => stand.press("escape"),
+            _ => {}
+        },
+    ),
+    (
+        "9-pregunta-al-salir",
+        |stand| working(stand, 8, 3),
+        |stand, at| match at {
+            1 => stand.change(|gracil| gracil.confirming_exit = true),
+            14 => stand.change(Gracil::keep_working),
+            _ => {}
+        },
+    ),
+    (
+        "a-eleccion",
+        |stand| {
+            let ids = stand.add(1);
+            stand.compress(ids[0], 0.9);
+        },
+        |stand, at| match at {
+            1 => {
+                let id = stand.see(|gracil| gracil.queue.jobs()[0].id);
+                stand.finish(id, ready());
+            }
+            15 => {
+                let id = stand.see(|gracil| gracil.queue.jobs()[0].id);
+                stand.change(|gracil| gracil.outcomes.insert(id, copied()));
+            }
+            _ => {}
+        },
+    ),
+    (
+        "b-vacia-desde-lista",
+        |stand| {
+            finished(stand, 8, true);
+            stand.change(|gracil| gracil.show_list(None));
+        },
+        |stand, at| {
+            if at == 1 {
+                stand.gracil.update(&mut stand.cx, |gracil, cx| {
+                    gracil.act(cx, Gracil::clear_open);
+                });
+            }
+        },
+    ),
+    (
+        "c-foto-tarda",
+        |stand| {
+            let ids = stand.add_plain(5);
+            stand.compress(ids[0], 0.3);
+        },
+        |stand, at| {
+            if at == 1 {
+                stand.show_pictures();
+            }
+        },
+    ),
+    (
+        "mini-entran",
+        |_| {},
+        |stand, at| {
+            if at == 1 {
+                let ids = stand.add(3);
+                stand.compress(ids[0], 0.02);
+            }
+        },
+    ),
+    ("mini-termina", |stand| working(stand, 3, 2), last),
+];
+
+fn list_shown(stand: &mut Stand) {
+    working(stand, 8, 3);
+    stand.change(|gracil| gracil.show_list(None));
+}
+
+fn next(stand: &mut Stand, at: usize) {
+    let ids = stand.see(|gracil| {
+        gracil
+            .queue
+            .jobs()
+            .iter()
+            .map(|job| job.id)
+            .collect::<Vec<_>>()
+    });
+    if at == 1 {
+        stand.finish(ids[3], copied());
+        stand.compress(ids[4], 0.05);
+    }
+}
+
+fn last(stand: &mut Stand, at: usize) {
+    if at == 1 {
+        let last = stand.see(|gracil| gracil.queue.jobs().last().unwrap().id);
+        stand.finish(last, copied());
+    }
+}
+
+/// Clearing the open list folds it away with its files still in it, and only then empties it.
+#[test]
+fn the_open_list_folds_away_before_it_is_cleared() {
+    let mut stand = Stand::main();
+    finished(&mut stand, 3, false);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    let clear = |stand: &mut Stand| {
+        stand.gracil.update(&mut stand.cx, |gracil, cx| {
+            gracil.act(cx, Gracil::clear_open);
+        });
+    };
+    clear(&mut stand);
+    stand.frame();
+    assert_eq!(stand.see(|gracil| gracil.queue.len()), 3);
+    stand.settle();
+    assert_eq!(stand.see(|gracil| gracil.queue.len()), 0);
+    assert!(
+        stand.see(|gracil| gracil.cleared.is_some()),
+        "can be undone"
+    );
 }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity,
     IntoElement, KeyBinding, MouseButton, Render, RenderOnce, Role, SharedString, SpringAnimation,
-    SpringConfig, Transformation, Window, accesskit, actions, div, prelude::*, px, radians,
+    SpringConfig, Transformation, Window, accesskit, actions, div, prelude::*, px,
 };
 
 use super::icons::{Icon, icon};
@@ -199,10 +199,12 @@ impl RenderOnce for Button {
         };
         let height = if self.small { 24.0 } else { self.side };
         let scale = theme::text_scale(cx);
+        let larger = theme::icon_scale(cx);
+        let side = self.side * larger;
         let content: AnyElement = match self.icon {
             Some(shape) => icon(
                 shape,
-                if self.side > 36.0 { 20.0 } else { 16.0 },
+                larger * if self.side > 36.0 { 20.0 } else { 16.0 },
                 ink(&palette, filled, is_touched),
             )
             .into_any_element(),
@@ -213,9 +215,10 @@ impl RenderOnce for Button {
                 .whitespace_nowrap()
                 .child(self.words.clone().unwrap_or_else(|| self.label.clone()))
                 .when_some(self.unfolds, |words, (_, turned)| {
-                    let turn = Transformation::rotate(radians(turned * std::f32::consts::PI));
+                    // Over its own middle, like a page: turned around, its corners would be cut off.
+                    let turn = Transformation::scale(gpui::size(1.0, 1.0 - 2.0 * turned));
                     let color = ink(&palette, filled, is_touched);
-                    words.child(icon(Icon::Down, 12.0, color).with_transformation(turn))
+                    words.child(icon(Icon::Down, 12.0 * larger, color).with_transformation(turn))
                 })
                 .into_any_element(),
         };
@@ -233,7 +236,7 @@ impl RenderOnce for Button {
             .focus_visible(move |style| style.border_color(ring).opacity(1.0))
             .text_color(ink(&palette, filled, is_touched))
             .map(|button| match self.face {
-                Face::Round => button.size(px(self.side)).rounded(px(self.side / 2.0)),
+                Face::Round => button.size(px(side)).rounded(px(side / 2.0)),
                 _ if self.small => button
                     .caption()
                     .h(px(height * scale))

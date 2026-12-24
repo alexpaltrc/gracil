@@ -15,9 +15,10 @@ mod scene;
 mod spring;
 mod stage;
 pub mod theme;
+mod words;
 
-pub use main_window::{MainWindow, taller_by};
-pub use mini_window::MiniWindow;
+pub use main_window::{MainWindow, larger_by};
+pub use mini_window::{MiniWindow, mini_size};
 
 /// Sets up what both windows need, before the first one opens.
 pub fn start(cx: &mut gpui::App) {

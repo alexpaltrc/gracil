@@ -391,6 +391,23 @@ impl Gracil {
         });
     }
 
+    /// Clear, from the open list: a list that will be empty folds away first, with its files.
+    pub fn clear_open(&mut self, cx: &mut Context<Self>) {
+        if self.queue.jobs().iter().all(|job| self.can_remove(job)) {
+            self.emptying = true;
+            self.list_open = false;
+        } else {
+            self.clear(false, cx);
+        }
+    }
+
+    /// The list has folded away. Files added meanwhile keep it.
+    pub fn list_folded(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.emptying) && self.left() == 0 {
+            self.clear(false, cx);
+        }
+    }
+
     /// Undo: what Clear took off the list comes back where it was.
     pub fn undo_clear(&mut self, cx: &mut Context<Self>) {
         let Some(taken) = self.cleared.take() else {

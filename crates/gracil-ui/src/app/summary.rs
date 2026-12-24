@@ -770,6 +770,7 @@ impl Gracil {
     pub fn show_list(&mut self, on: Option<JobId>) {
         self.folder_problem = None;
         self.list_open = true;
+        self.emptying = false;
         self.reveal = on.or(self.summary.working);
     }
 

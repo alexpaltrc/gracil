@@ -198,8 +198,6 @@ pub fn start(cx: &mut App) {
     // The same letters in both windows: over Mica, Windows can only smooth them in greys.
     cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
     settle(cx);
-    cx.on_text_scale_factor_change(App::refresh_windows)
-        .detach();
 }
 
 /// Picks up what changed in Windows about how apps look and move. New colors fade in; a contrast
@@ -252,6 +250,11 @@ pub fn text_scale(cx: &App) -> f32 {
         .clamp(1.0, 2.25)
 }
 
+/// The same for icons, which are easy to make out sooner than words are.
+pub fn icon_scale(cx: &App) -> f32 {
+    text_scale(cx).min(1.5)
+}
+
 /// What Windows lays behind the main window.
 pub fn backdrop(cx: &App) -> WindowBackgroundAppearance {
     if Theme::global(cx).mica {
@@ -293,9 +296,9 @@ pub fn faded(color: Rgba, share: f32) -> Hsla {
 
 /// White or black, whichever reads better on `color`.
 fn readable_on(color: Rgba) -> Rgba {
-    // Contrast is (lighter + 0.05) / (darker + 0.05) in relative luminance (WCAG 2), so white and
-    // black read equally well where luminance is 0.179.
-    solid(if luminance(color) > 0.179 {
+    // White, as in Windows, as long as it reads well: a contrast of 4.5, that is
+    // (1 + 0.05) / (luminance + 0.05) as WCAG 2 measures it.
+    solid(if luminance(color) > 1.05 / 4.5 - 0.05 {
         [0; 3]
     } else {
         [0xFF; 3]
@@ -331,12 +334,13 @@ pub trait Letters: Styled + Sized {
             .line_height(rems(1.25))
     }
 
-    /// 20 on a line of 36, as tall as [`Self::figure`] so one can take the other's place.
+    /// 20 on a line of 28, with room around it to be as tall as [`Self::figure`] so one can take the other's place.
     fn headline(self) -> Self {
         self.font_family("Segoe UI Variable Display")
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(rems(1.25))
-            .line_height(rems(2.25))
+            .line_height(rems(1.75))
+            .py(rems(0.25))
     }
 
     /// 28 on a line of 36, for the one number that matters.

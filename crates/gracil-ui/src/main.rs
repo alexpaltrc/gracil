@@ -105,6 +105,11 @@ fn main() {
             ui::start(cx);
             let text = Text::get(Language::detect());
             let gracil = cx.new(|cx| Gracil::start(text, cx));
+            cx.on_text_scale_factor_change({
+                let gracil = gracil.clone();
+                move |cx| gracil.update(cx, Gracil::text_resized)
+            })
+            .detach();
             cx.set_global(Running(gracil));
         });
     logging::finish();

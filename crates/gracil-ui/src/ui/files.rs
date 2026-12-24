@@ -263,7 +263,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
     let words = div()
         .flex_1()
         .min_w_0()
-        .py(px(8.0))
+        .py(px(8.0 * scale))
         .child(
             div()
                 .id(("name", index))
@@ -335,23 +335,24 @@ fn thumbnail(
     window: &Window,
     cx: &mut App,
 ) -> AnyElement {
+    let tall = ROW * theme::text_scale(cx);
     let picture = picture::picture(job, false, cx);
     let shape = picture.as_ref().map_or(1.0, |picture| picture.shape);
     let shape = shape.clamp(0.6, 1.7);
     let (w, h) = (PICTURE.min(PICTURE * shape), PICTURE.min(PICTURE / shape));
-    let rect = Rect::around(WIDE / 2.0, ROW / 2.0, w, h);
+    let rect = Rect::around(WIDE / 2.0, tall / 2.0, w, h);
     let share = job.fraction.unwrap_or(0.0) as f32;
     let color = match () {
         () if smaller => None,
         () if !job.state.is_finished() && share > 0.0 => Some((palette.accent, share)),
         () => None,
     };
-    let around = Rect::around(WIDE / 2.0, ROW / 2.0, w + 7.0, h + 7.0);
+    let around = Rect::around(WIDE / 2.0, tall / 2.0, w + 7.0, h + 7.0);
     div()
         .relative()
         .flex_none()
         .w(px(WIDE))
-        .h(px(ROW))
+        .h(px(tall))
         .child(portrait(
             rect,
             4.0,
@@ -428,12 +429,14 @@ pub fn bar(gracil: &Entity<Gracil>, palette: &Palette, cx: &App) -> Div {
                     .steady()
                     .px(px(8.0))
                     .text_color(palette.soft)
+                    .min_w_0()
+                    .truncate()
                     .child(text.in_all(sizes)),
             )
         })
         .child(div().flex_1())
         .when(state.any_removable(), |bar| {
-            let clear = tell(gracil, |gracil, cx| gracil.clear(false, cx));
+            let clear = tell(gracil, Gracil::clear_open);
             bar.child(Button::quiet("clear", text.clear, clear).small())
         })
 }

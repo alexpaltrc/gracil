@@ -19,6 +19,7 @@ use super::scene::{Moment, Notice, Scene, Tone};
 use super::spring::{Spring, mix, stretch};
 use super::stage::{Rect, Room, Stage};
 use super::theme::{self, Letters, Palette, faded};
+use super::words::Words;
 use crate::app::Gracil;
 use crate::work::Choice;
 
@@ -41,15 +42,19 @@ pub struct MainWindow {
     files: Files,
     /// How far the list is open.
     open: Spring,
-    /// How much of the words is seen, and what they are about.
-    words: Spring,
-    /// The number changes with them, not only the file.
-    anew: bool,
+    said: Words,
+    /// What else may need a hand, and how much of it is seen.
+    noticed: Option<Notice>,
+    notice: Spring,
     /// How much of the count is seen: at the end a button says the same.
     count: Spring,
-    subject: Option<(Moment, Option<gracil_core::queue::JobId>, bool)>,
-    /// How much of the controls that can wait is seen.
+    /// How much of the controls that can wait is seen, and of those that are not always there.
     controls: Spring,
+    adding: Spring,
+    stopping: Spring,
+    pausing: Spring,
+    /// The whole line of them, which goes while Gracil asks about leaving.
+    foot: Spring,
     /// The setting for new files is open, and how far; where its mark is.
     setting: bool,
     unfolded: Spring,
@@ -86,11 +91,15 @@ impl MainWindow {
             stage: Stage::new(),
             files: Files::new(),
             open: Spring::share(open),
-            words: Spring::light(1.0),
-            anew: true,
+            said: Words::new(),
+            noticed: None,
+            notice: Spring::light(1.0),
             count: Spring::light(0.0),
-            subject: None,
             controls: Spring::light(0.0),
+            adding: Spring::light(0.0),
+            stopping: Spring::light(0.0),
+            pausing: Spring::light(0.0),
+            foot: Spring::light(1.0),
             setting: false,
             unfolded: Spring::share(0.0),
             chosen: Spring::share(chosen),
@@ -165,6 +174,8 @@ impl MainWindow {
         let state = self.gracil.read(cx);
         let open = state.list_open && scene.moment != Moment::Leaving;
         let always = state.always();
+        let busy = state.left() > 0;
+        let can_pause = state.paused || state.being_worked_on() > 0;
         self.open.send(f32::from(open), now);
         self.unfolded.send(f32::from(self.setting), now);
         self.chosen.send(place_of(always), now);
@@ -173,6 +184,13 @@ impl MainWindow {
             || window.last_input_was_keyboard()
             || scene.moment != Moment::Working;
         self.controls.send(f32::from(wanted), now);
+
+        if state.emptying && self.open.value() < 0.3 {
+            let gracil = self.gracil.clone();
+            cx.defer(move |cx| {
+                gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::list_folded));
+            });
+        }
 
         let lit = self.held_over;
         let mut moving = self.gracil.clone().update(cx, |gracil, cx| {
@@ -188,23 +206,37 @@ impl MainWindow {
             }
             moving
         });
-        let subject = scene.subject();
-        if let Some(before) = self
-            .subject
-            .replace(subject)
-            .filter(|before| *before != subject)
+        moving |= self.said.follow(scene, now, still);
+        let notice = self.said.said(scene).notice;
+        if self.noticed.map(|it| std::mem::discriminant(&it))
+            != notice.map(|it| std::mem::discriminant(&it))
         {
-            self.words.put(0.0);
-            self.anew = (before.0, before.2) != (subject.0, subject.2);
+            self.notice.put(0.0);
         }
-        self.count
-            .send(f32::from(scene.moment != Moment::Finished), now);
-        self.words.send(1.0, now);
+        self.noticed = notice;
+        self.notice.send(1.0, now);
+        self.count.send(
+            f32::from(!matches!(
+                scene.moment,
+                Moment::Finished | Moment::Empty | Moment::Leaving
+            )),
+            now,
+        );
+        self.adding
+            .send(f32::from(scene.moment != Moment::Empty), now);
+        self.stopping.send(f32::from(busy), now);
+        self.pausing.send(f32::from(can_pause), now);
+        self.foot
+            .send(f32::from(scene.moment != Moment::Leaving), now);
         for spring in [
             &mut self.open,
-            &mut self.words,
+            &mut self.notice,
             &mut self.count,
             &mut self.controls,
+            &mut self.adding,
+            &mut self.stopping,
+            &mut self.pausing,
+            &mut self.foot,
             &mut self.unfolded,
             &mut self.chosen,
         ] {
@@ -242,12 +274,12 @@ impl MainWindow {
         } else {
             palette.ink
         };
-        let fresh = self.words.value().clamp(0.0, 1.0);
+        let fresh = self.said.seen();
         div()
             .w_full()
             .child(line(
                 div()
-                    .opacity(if self.anew { fresh } else { 1.0 })
+                    .opacity(self.said.number_seen())
                     .map(|big| {
                         if scene.is_number {
                             big.figure().steady()
@@ -315,13 +347,13 @@ impl MainWindow {
             ],
             Moment::Working => Vec::new(),
             Moment::Choosing => {
-                let Some(id) = scene.centre.filter(|&id| state.is_waiting(id)) else {
+                let Some(id) = scene.centre else {
                     return Vec::new();
                 };
-                let can_replace = state
-                    .outcomes
-                    .get(&id)
-                    .is_some_and(|outcome| outcome.can_choose(Choice::Replace));
+                let can_replace = state.outcomes.get(&id).is_some_and(|outcome| {
+                    // Once chosen they go away as they were.
+                    !state.is_waiting(id) || outcome.can_choose(Choice::Replace)
+                });
                 let choose = |choice| tell(gracil, move |gracil, cx| gracil.choose(id, choice, cx));
                 let copy = Button::main("copy", text.save_copy, choose(Choice::SaveCopy));
                 let replace = Button::quiet("replace", text.replace, choose(Choice::Replace));
@@ -446,8 +478,16 @@ impl MainWindow {
         let text = state.text;
         let shown = state.list_open || open > 0.0;
         let words = match &scene.counter {
+            // On its way out at the end it only counts the last one.
+            _ if scene.moment == Moment::Finished && !shown => {
+                text.counter(state.queue.len(), state.queue.len())
+            }
             Some(words) => words.clone(),
-            None if shown || state.queue.len() > 1 => text.files(state.queue.len()),
+            None if shown => text.files(state.queue.len()),
+            None if state.queue.len() > 1 => {
+                let files = state.queue.len();
+                text.counter(files - state.left(), files)
+            }
             None => return None,
         };
         let toggle = tell(&self.gracil, |gracil, _| {
@@ -468,13 +508,15 @@ impl MainWindow {
         }
         let (x, y) = room.middle.centre();
         // Centred under the pile, or as close to it as the words leave room for.
-        let half = (x - room.aside.unwrap_or(0.0) - 12.0).max(0.0);
+        let half = room.aside.map_or(0.0, |aside| (x - aside - 12.0).max(0.0));
+        // Without piles it has the corner to itself.
+        let top = if room.aside.is_some() { y + 34.0 } else { 16.0 };
         Some(
             div()
                 .absolute()
                 .right(px(12.0))
                 .opacity(seen.min(1.0))
-                .top(px(mix(y + 34.0, 32.0, open)))
+                .top(px(mix(top, 32.0, open)))
                 .min_w(px(2.0 * half * (1.0 - open)))
                 .flex()
                 .justify_center()
@@ -498,17 +540,17 @@ impl MainWindow {
         let unfolded = self.unfolded.value().clamp(0.0, 1.0);
         let seen = self.controls.value().clamp(0.0, 1.0);
         let scale = theme::text_scale(cx);
-        let (working, paused) = (state.left() > 0, state.paused);
-        let can_pause = paused || state.being_worked_on() > 0;
+        let paused = state.paused;
+        let (stopping, pausing) = (self.stopping.value(), self.pausing.value());
         let now = place_of(state.always()) as usize;
-        let empty = scene.moment == Moment::Empty;
+        let adding = self.adding.value();
         // Elsewhere there is a button for it.
         let removable = scene.moment == Moment::Choosing && state.any_removable();
         let view = cx.entity();
         let folded = div()
             .size_full()
             .absolute()
-            .opacity(1.0 - stretch(unfolded, 0.0, 0.4))
+            .opacity(1.0 - stretch(unfolded, 0.0, 0.3))
             .px(px(12.0))
             .flex()
             .items_center()
@@ -517,8 +559,8 @@ impl MainWindow {
                     .flex_1()
                     .flex()
                     .gap(px(4.0))
-                    .opacity(seen)
-                    .when(!empty, |left| {
+                    .opacity(seen * adding.clamp(0.0, 1.0))
+                    .when(adding > 0.0, |left| {
                         left.child(Button::round(
                             "add files",
                             text.add_to_batch,
@@ -534,31 +576,39 @@ impl MainWindow {
                             tell(gracil, Gracil::choose_folders),
                         ))
                     })
-                    .when(working, |left| {
+                    .when(stopping > 0.0, |left| {
                         let stop = tell(gracil, |gracil, _| gracil.stop());
-                        left.child(Button::round("stop", text.stop_all, Icon::Stop, 32.0, stop))
+                        left.child(div().opacity(stopping.min(1.0)).child(Button::round(
+                            "stop",
+                            text.stop_all,
+                            Icon::Stop,
+                            32.0,
+                            stop,
+                        )))
                     })
-                    .when(!working && removable, |left| {
+                    .when(stopping <= 0.0 && removable, |left| {
                         let clear = tell(gracil, |gracil, cx| gracil.clear(false, cx));
                         left.child(Button::round("empty", text.clear, Icon::Close, 32.0, clear))
                     }),
             )
-            .when(can_pause, |foot| {
+            .when(pausing > 0.0, |foot| {
                 let (label, shape) = if paused {
                     (text.resume, Icon::Play)
                 } else {
                     (text.pause, Icon::Pause)
                 };
                 foot.child(
-                    Button::round(
-                        "pause",
-                        label,
-                        shape,
-                        40.0,
-                        tell(gracil, Gracil::toggle_pause),
-                    )
-                    .hint("")
-                    .filled(paused),
+                    div().opacity(pausing.min(1.0)).child(
+                        Button::round(
+                            "pause",
+                            label,
+                            shape,
+                            40.0,
+                            tell(gracil, Gracil::toggle_pause),
+                        )
+                        .hint("")
+                        .filled(paused),
+                    ),
                 )
             })
             .child(
@@ -590,6 +640,27 @@ impl MainWindow {
         }
 
         let step = (width - 2.0 * EDGE - 4.0) / 3.0;
+        // What the mark covers is written on it, so both stay readable as it slides.
+        let at = self.chosen.value();
+        let names = |color, under: bool| {
+            let mut place = -1.0;
+            text.always_choices.map(|name| {
+                place += 1.0;
+                // Not under a mark at rest, which may be fading.
+                let covered = under && (at - place).abs() < 0.001;
+                div()
+                    .w(px(step))
+                    .h_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .caption()
+                    .text_color(color)
+                    .when(!covered, |it| it.child(name))
+            })
+        };
+        let marked = step * at;
         let choices = CHOICES.into_iter().enumerate().map(|(place, choice)| {
             let is_on = place == now;
             div()
@@ -600,26 +671,16 @@ impl MainWindow {
                 .tab_index(0)
                 .w(px(step))
                 .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
                 .rounded(px(5.0))
                 .border_2()
                 .border_color(gpui::transparent_black())
                 .focus_visible(|style| style.border_color(palette.ink))
-                .caption()
-                .text_color(if is_on {
-                    palette.on_accent
-                } else {
-                    palette.ink
-                })
-                .child(text.always_choices[place])
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.setting = false;
                     this.set_always(choice, cx);
                 }))
         });
-        foot.when(unfolded < 0.4, |foot| foot.child(folded)).child(
+        foot.when(unfolded < 0.3, |foot| foot.child(folded)).child(
             div()
                 .id("setting open")
                 .role(Role::RadioGroup)
@@ -632,7 +693,7 @@ impl MainWindow {
                 .flex_col()
                 .justify_end()
                 .gap(px(6.0))
-                .opacity(stretch(unfolded, 0.3, 1.0))
+                .opacity(stretch(unfolded, 0.35, 1.0))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.setting = false;
                     cx.notify();
@@ -651,18 +712,36 @@ impl MainWindow {
                         .p(px(2.0))
                         .rounded(px(7.0))
                         .bg(faded(palette.track, 0.55))
-                        .flex()
+                        .child(div().size_full().flex().children(names(palette.ink, true)))
                         .child(
                             div()
                                 .absolute()
                                 .top(px(2.0))
                                 .bottom(px(2.0))
-                                .left(px(2.0 + step * self.chosen.value()))
+                                .left(px(2.0 + marked))
                                 .w(px(step))
                                 .rounded(px(5.0))
-                                .bg(palette.accent),
+                                .bg(palette.accent)
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .bottom_0()
+                                        .left(px(-marked))
+                                        .flex()
+                                        .children(names(palette.on_accent, false)),
+                                ),
                         )
-                        .children(choices),
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(2.0))
+                                .bottom(px(2.0))
+                                .left(px(2.0))
+                                .flex()
+                                .children(choices),
+                        ),
                 ),
         )
     }
@@ -735,7 +814,7 @@ fn place_of(choice: Option<Choice>) -> f32 {
 fn room(width: f32, height: f32, scale: f32) -> Room {
     let tall = (height - 28.0 - 250.0 * scale).clamp(56.0, 320.0);
     let wide = (tall * 1.3).min(width - 192.0).max(tall);
-    let aside = wide / 2.0 + 52.0;
+    let aside = wide / 2.0 + 38.0 + 14.0 * scale;
     Room {
         middle: Rect::new((width - wide) / 2.0, 28.0, wide, tall),
         aside: (aside + 44.0 <= width / 2.0 && tall >= 96.0).then_some(aside),
@@ -770,14 +849,13 @@ impl Render for MainWindow {
         let bar = 32.0 * scale;
         let list_height = (height - header - bar - foot).max(0.0);
 
-        let stage = self.stage.draw(
-            Some((CORNER, stage_share(open))),
-            scene.tone,
-            &palette,
-            window,
-        );
+        let stage = self
+            .stage
+            .draw(Some((CORNER, stage_share(open))), &palette, window);
+        let said = self.said.said(&scene);
+        let (fresh, notice) = (self.said.seen(), self.notice.value().clamp(0.0, 1.0));
         let under_words = (under < 1.0).then(|| {
-            let actions = self.actions(&scene, cx);
+            let actions = self.actions(&said, cx);
             div()
                 .w_full()
                 .opacity(1.0 - under)
@@ -788,6 +866,7 @@ impl Render for MainWindow {
                 .when(!actions.is_empty(), |under| {
                     under.child(
                         div()
+                            .opacity(stretch(fresh, 0.35, 1.0))
                             .flex()
                             .flex_wrap()
                             .justify_center()
@@ -795,14 +874,17 @@ impl Render for MainWindow {
                             .children(actions),
                     )
                 })
-                .children(self.notice(&scene, &palette, cx))
+                .children(
+                    self.notice(&said, &palette, cx)
+                        .map(|line| line.opacity(notice * stretch(fresh, 0.5, 1.0))),
+                )
         });
         let words = div()
             .absolute()
             .left(px(mix(EDGE, CORNER.x + CORNER.w + 16.0, follows)))
             .right(px(mix(EDGE, 108.0 * scale.min(1.6), follows)))
             .top(px(mix(room.middle.y + room.middle.h + 20.0, 8.0, follows)))
-            .child(self.words(&scene, self.held_over, follows, &palette, cx))
+            .child(self.words(&said, self.held_over, follows, &palette, cx))
             .children(under_words);
 
         let spoken = scene.sentence();
@@ -859,11 +941,12 @@ impl Render for MainWindow {
                         ),
                 )
         });
-        let counter = (!leaving)
-            .then(|| self.counter(&scene, room, follows, cx))
-            .flatten();
+        let counter = self.counter(&scene, room, follows, cx);
         let over_picture = self.over_picture(&scene, open, &palette, cx);
-        let foot = (!leaving).then(|| self.foot(&scene, width, &palette, cx));
+        let foot = {
+            let seen = self.foot.value().clamp(0.0, 1.0);
+            (seen > 0.0).then(|| self.foot(&scene, width, &palette, cx).opacity(seen))
+        };
 
         div()
             .id("window")
@@ -914,16 +997,17 @@ impl Render for MainWindow {
             )
             .children(files)
             .child(controls::progress(&scene))
+            // The pictures pass in front of it on their way to their pile.
+            .children(counter)
             .children(stage)
             .children(over_picture)
             .child(words)
-            .children(counter)
             .children(foot)
             .child(controls::spoken(news))
     }
 }
 
 /// How much larger the window has to be for text this much larger.
-pub fn taller_by(scale: f32) -> gpui::Size<gpui::Pixels> {
-    size(px(0.0), px(170.0 * (scale - 1.0)))
+pub fn larger_by(scale: f32) -> gpui::Size<gpui::Pixels> {
+    size(px(110.0 * (scale - 1.0)), px(190.0 * (scale - 1.0)))
 }

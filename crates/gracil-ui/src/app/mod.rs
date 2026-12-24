@@ -60,6 +60,8 @@ pub struct Gracil {
     pub text: &'static Text,
     /// The main window shows the whole list.
     pub list_open: bool,
+    /// The whole list is to be cleared once it has folded away.
+    pub emptying: bool,
     /// The file the list is to bring into view next.
     pub reveal: Option<JobId>,
     /// What the last Clear took off the list, while Undo can still put it back.
@@ -227,6 +229,7 @@ impl Gracil {
             engine: EngineState::Starting,
             text,
             list_open: false,
+            emptying: false,
             reveal: None,
             cleared: None,
             cleared_for_new_batch: false,

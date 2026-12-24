@@ -6,23 +6,20 @@
 //! the app, since Windows answers at once by telling the window about it.
 
 use gpui::{
-    AnyWindowHandle, AppContext, AsyncApp, Bounds, Modifiers, MouseButton, MouseUpEvent, Pixels,
-    PlatformInput, Render, Size, TitlebarOptions, WindowBounds, WindowHandle, WindowKind,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Modifiers, MouseButton, MouseUpEvent,
+    Pixels, PlatformInput, Render, Size, TitlebarOptions, WindowBounds, WindowHandle, WindowKind,
     WindowOptions, point, px, size,
 };
 use tracing::error;
 
 use super::*;
-use crate::ui::{MainWindow, MiniWindow, taller_by, theme};
+use crate::ui::{MainWindow, MiniWindow, larger_by, mini_size, theme};
 
 const POSITION_FILE: &str = "window.txt";
 
 /// The main window's size, and the smallest it can be made with ordinary text.
 const MAIN: Size<Pixels> = size(px(440.), px(480.));
 const MAIN_AT_LEAST: Size<Pixels> = size(px(400.), px(420.));
-
-/// The mini-window's size.
-pub const MINI: Size<Pixels> = size(px(326.), px(116.));
 
 /// How long the main window stays still before its position is kept.
 const STILL_FOR: Duration = Duration::from_millis(350);
@@ -120,7 +117,34 @@ async fn opened<V: Render>(
     Some((window, handle))
 }
 
+/// `size`, or as much of it as the screen has room for.
+fn on_screen(size: Size<Pixels>, cx: &App) -> Size<Pixels> {
+    // The title bar and a little air.
+    let around = gpui::size(px(16.), px(56.));
+    cx.primary_display().map_or(size, |display| {
+        size.min(&(display.visible_bounds().size - around))
+    })
+}
+
 impl Gracil {
+    /// The size of text changed in Windows: the main window makes room for it, and the
+    /// mini-window has its new size the next time it opens.
+    pub fn text_resized(&mut self, cx: &mut Context<Self>) {
+        self.hide_mini(cx);
+        if let Slot::Open { window, .. } = self.windows.main {
+            cx.spawn(async move |_, cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let least = on_screen(MAIN + larger_by(theme::text_scale(cx)), cx);
+                    if !window.is_maximized() {
+                        window.resize(window.viewport_size().max(&least));
+                    }
+                    window.refresh();
+                });
+            })
+            .detach();
+        }
+    }
+
     /// Opens the main window, or brings it forward, in place of the mini-window.
     pub fn show_main(&mut self, cx: &mut Context<Self>) {
         self.hide_mini(cx);
@@ -138,9 +162,8 @@ impl Gracil {
         self.windows.main_was_shown = true;
         let position = self.windows.main_position;
         let gracil = cx.entity();
-        // Larger text needs a taller window.
-        let taller = taller_by(theme::text_scale(cx));
-        let size = MAIN + taller;
+        let larger = larger_by(theme::text_scale(cx));
+        let size = on_screen(MAIN + larger, cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size, cx))),
             titlebar: Some(TitlebarOptions {
@@ -148,7 +171,7 @@ impl Gracil {
                 ..TitlebarOptions::default()
             }),
             window_background: theme::backdrop(cx),
-            window_min_size: Some(MAIN_AT_LEAST + taller),
+            window_min_size: Some(on_screen(MAIN_AT_LEAST + larger, cx)),
             show: false,
             inactive_frame_interval: None,
             ..WindowOptions::default()
@@ -258,7 +281,10 @@ impl Gracil {
         self.windows.mini_hovered = false;
         // The edge Windows keeps around a window of this kind is not part of the picture.
         let edge = size(px(2.), px(1.));
-        let bounds = Bounds::new(point(px(0.), px(0.)), MINI + edge);
+        let bounds = Bounds::new(
+            point(px(0.), px(0.)),
+            mini_size(theme::text_scale(cx)) + edge,
+        );
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             kind: WindowKind::PopUp,
