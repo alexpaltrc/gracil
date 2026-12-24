@@ -10,13 +10,13 @@
 //! - `leaving`: asking before leaving, keeping unfinished files, tidying up.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use futures::channel::mpsc::Receiver;
-use gpui::Context;
+use gpui::{Context, Pixels, Point, Window};
 use gracil_core::capabilities::VideoEncoder;
 use gracil_core::compress::Engine;
 use gracil_core::encode::JobControl;
@@ -104,7 +104,9 @@ pub struct Gracil {
     /// The latest intake found nothing. Its number keeps an older timer from clearing it.
     pub no_files_found: Option<u64>,
     /// Results being carried out of a window: let go back on one, they are left alone (ADR 0083).
-    carried: Vec<PathBuf>,
+    carrying: bool,
+    /// Where a result was pressed, to be carried once the pointer pulls it away from there.
+    pub pressed: Option<(Option<JobId>, Point<Pixels>)>,
     /// How many times Stop was pressed. Files found by a look started before the last press go
     /// straight to the files offered to carry on with (ADR 0044).
     stops: u64,
@@ -122,7 +124,7 @@ pub struct Gracil {
     /// says so until a window opens.
     unseen_problem: Option<JobId>,
     /// The file that went wrong unseen, which the mini-window shows first while it is open.
-    problem_in_mini: Option<JobId>,
+    pub problem_in_mini: Option<JobId>,
     settings: Settings,
     /// Counts over the whole list, as of the last change.
     summary: Summary,
@@ -259,7 +261,8 @@ impl Gracil {
             intents: HashMap::new(),
             gathering: 0,
             no_files_found: None,
-            carried: Vec::new(),
+            carrying: false,
+            pressed: None,
             stops: 0,
             abandoned: 0,
             exiting: false,
@@ -294,6 +297,10 @@ impl Gracil {
         change: impl FnOnce(&mut Self, &mut Context<Self>),
     ) {
         change(self, cx);
+        if self.queue.is_empty() {
+            // The empty window has no list to show.
+            self.list_open = false;
+        }
         self.summary = self.summarize();
         self.round_from = self.summary.round_from;
         self.sync_results();
@@ -327,6 +334,7 @@ impl Gracil {
             self.leave();
         }
         self.sync_tray();
+        self.sync_title(cx);
         cx.notify();
     }
 

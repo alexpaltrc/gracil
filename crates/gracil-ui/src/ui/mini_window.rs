@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::controls::{
-    self, Back, Button, ChooseFiles, ChooseFolders, NextControl, Paste, PreviousControl, tell,
+    self, Back, Button, ChooseFiles, ChooseFolders, Hint, NextControl, Paste, PreviousControl, tell,
 };
 use super::files;
 use super::icons::Icon;
@@ -28,11 +28,12 @@ pub fn mini_size(scale: f32) -> Size<Pixels> {
     )
 }
 
-fn room(scale: f32) -> Room {
+fn room(scale: f32, pixels: f32) -> Room {
     let top = (f32::from(mini_size(scale).height) - 72.0) / 2.0;
     Room {
         middle: Rect::new(20.0, top.floor(), 72.0, 72.0),
         aside: None,
+        scale: pixels,
     }
 }
 
@@ -61,6 +62,14 @@ impl MiniWindow {
             }),
             cx.on_focus_lost(window, |this, window, cx| window.focus(&this.focus, cx)),
         ];
+        // Closed from the keyboard, Gracil closes it as with its button.
+        window.on_window_should_close(cx, {
+            let gracil = gracil.clone();
+            move |_, cx| {
+                gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::close_mini));
+                false
+            }
+        });
         Self {
             gracil,
             focus,
@@ -112,7 +121,7 @@ impl MiniWindow {
         let can_pause = state.paused || state.being_worked_on() > 0;
         self.pausing.send(f32::from(can_pause), now);
         let lit = self.held_over;
-        let room = room(theme::text_scale(cx));
+        let room = room(theme::text_scale(cx), window.scale_factor());
         let mut moving = self.gracil.clone().update(cx, |gracil, cx| {
             self.stage.follow(scene, gracil, room, lit, cx)
         });
@@ -152,7 +161,13 @@ impl MiniWindow {
     }
 
     fn words(&self, scene: &Scene, palette: &Palette, cx: &App) -> Div {
-        let text = self.gracil.read(cx).text;
+        let state = self.gracil.read(cx);
+        let text = state.text;
+        let path = scene
+            .centre
+            .filter(|_| !scene.lists)
+            .and_then(|id| state.where_is(id))
+            .map(|path| path.display().to_string());
         let choices = self.choices(scene, cx);
         let fresh = self.said.seen();
         let big = if self.held_over {
@@ -163,6 +178,8 @@ impl MiniWindow {
         let number = scene.is_number && !self.held_over;
         // What went wrong needs its own lines more than the file's name does.
         let amiss = scene.tone == Tone::Amiss && !scene.is_number;
+        // With what can still be done under it, the reason says it all.
+        let reason_only = amiss && choices.is_some() && !self.held_over;
         div()
             .absolute()
             .left(px(108.0))
@@ -172,55 +189,78 @@ impl MiniWindow {
             .flex()
             .flex_col()
             .justify_center()
-            .child(
-                div()
-                    .opacity(self.said.number_seen())
-                    .map(|big| {
-                        if number {
-                            big.figure().steady()
-                        } else {
-                            big.body().font_weight(gpui::FontWeight::SEMIBOLD)
-                        }
-                    })
-                    .text_color(if amiss { palette.warn } else { palette.ink })
-                    .pr(px(64.0 * theme::icon_scale(cx)))
-                    .child(big),
-            )
+            .when(!reason_only, |words| {
+                words.child(
+                    div()
+                        .opacity(self.said.number_seen())
+                        .map(|big| {
+                            if number {
+                                big.figure().steady()
+                            } else {
+                                big.body().font_weight(gpui::FontWeight::SEMIBOLD)
+                            }
+                        })
+                        .text_color(if amiss { palette.warn } else { palette.ink })
+                        .pr(px(64.0 * theme::icon_scale(cx)))
+                        .child(big),
+                )
+            })
             .when(!scene.name.is_empty(), |words| {
                 words.child(
                     div()
-                        .opacity(fresh)
+                        .id("name")
+                        .opacity(self.said.name_seen())
                         .body()
                         .steady()
-                        .pr(px(if number { 0.0 } else { 40.0 }))
+                        .pr(px(match () {
+                            () if number => 0.0,
+                            () if reason_only => 64.0 * theme::icon_scale(cx),
+                            () => 40.0,
+                        }))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis_middle()
+                        .when_some(path, |name, path| name.tooltip(Hint::of(path)))
                         .child(scene.name.clone()),
                 )
             })
-            .map(|words| match choices {
-                Some(choices) => words.child(choices.opacity(fresh)),
-                None if scene.note.is_empty() => words,
-                None => words.child(
-                    div()
-                        .opacity(fresh)
-                        .caption()
-                        .steady()
-                        .pr(px(36.0 * theme::icon_scale(cx)))
-                        .text_color(palette.soft)
-                        .map(|note| {
-                            // A file's name keeps both its ends; a reason keeps its start.
-                            if scene.lists && scene.moment == Moment::Working {
-                                note.overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis_middle()
+            .when(
+                !scene.note.is_empty() && (choices.is_none() || reason_only),
+                |words| {
+                    words.child(
+                        div()
+                            .id("note")
+                            .opacity(fresh)
+                            .caption()
+                            .steady()
+                            .pr(px(if reason_only {
+                                0.0
                             } else {
-                                note.line_clamp(2)
-                            }
-                        })
-                        .child(scene.note.clone()),
-                ),
+                                36.0 * theme::icon_scale(cx)
+                            }))
+                            .text_color(if reason_only {
+                                palette.warn
+                            } else {
+                                palette.soft
+                            })
+                            // It may be longer than there is room for.
+                            .when(amiss, |note| note.tooltip(Hint::of(scene.note.clone())))
+                            .map(|note| {
+                                // A file's name keeps both its ends; a reason keeps its start.
+                                if scene.lists && scene.moment == Moment::Working {
+                                    note.overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis_middle()
+                                } else {
+                                    note.text_ellipsis().line_clamp(if amiss { 3 } else { 2 })
+                                }
+                            })
+                            .child(scene.note.clone()),
+                    )
+                },
+            )
+            .when_some(choices, |words, choices| {
+                words.child(choices.opacity(fresh))
             })
     }
 }
@@ -315,8 +355,8 @@ impl Render for MiniWindow {
                 cx.notify();
             }))
             .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    let ours = this.gracil.read(cx).is_carrying(event.drag(cx).paths());
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let ours = this.gracil.read(cx).is_carrying();
                     if !ours {
                         this.hold_over(true, cx);
                     }
@@ -335,7 +375,8 @@ impl Render for MiniWindow {
                 mini.child(
                     div()
                         .absolute()
-                        .right(px(8.0))
+                        // Its middle right under the one of the button above, which is smaller.
+                        .right(px(8.0 - 2.0 * theme::icon_scale(cx)))
                         .bottom(px(10.0))
                         .opacity(pausing)
                         .child(

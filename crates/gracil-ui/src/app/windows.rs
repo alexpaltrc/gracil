@@ -7,8 +7,8 @@
 
 use gpui::{
     AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Modifiers, MouseButton, MouseUpEvent,
-    Pixels, PlatformInput, Render, Size, TitlebarOptions, WindowBounds, WindowHandle, WindowKind,
-    WindowOptions, point, px, size,
+    Pixels, PlatformInput, Render, Size, TitlebarOptions, WeakEntity, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, point, px, size,
 };
 use tracing::error;
 
@@ -46,6 +46,8 @@ pub(super) struct Windows {
     mini_turn: u64,
     /// Files from File Explorer are held over the mini-window.
     mini_hovered: bool,
+    /// What Windows was last told the main window is called.
+    title: String,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -228,6 +230,41 @@ impl Gracil {
         }
     }
 
+    /// The main window, once it is there if it is on its way.
+    pub(super) async fn main_once_open(
+        this: &WeakEntity<Self>,
+        cx: &mut AsyncApp,
+    ) -> Option<AnyWindowHandle> {
+        loop {
+            match this.read_with(cx, |this, _| this.windows.main).ok()? {
+                Slot::Open { window, .. } => return Some(window),
+                Slot::Closed => return None,
+                Slot::Opening => {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(20))
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Tells the main window its name when that changed, which the taskbar shows even while the
+    /// window is minimized and draws nothing.
+    pub(super) fn sync_title(&mut self, cx: &mut Context<Self>) {
+        let Slot::Open { window, .. } = self.windows.main else {
+            self.windows.title.clear();
+            return;
+        };
+        let title = self.title();
+        if self.windows.title != title {
+            self.windows.title.clone_from(&title);
+            // Later, since it may be the window itself that brought the change.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, _| window.set_window_title(&title));
+            });
+        }
+    }
+
     /// The main window moved: its position is kept once it stays still.
     pub fn main_moved(&mut self, cx: &mut Context<Self>) {
         self.windows.moves += 1;
@@ -398,14 +435,15 @@ impl Gracil {
 
     /// Files let go over a window join the list, unless they are the ones carried out of it.
     pub fn drop_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        if !self.is_carrying(paths) {
+        if !self.carrying {
             self.look_through(paths.to_vec(), None, self.settings.always, cx);
         }
     }
 
-    /// Whether `paths` are results being carried out of a window right now.
-    pub fn is_carrying(&self, paths: &[PathBuf]) -> bool {
-        !self.carried.is_empty() && paths.iter().all(|path| self.carried.contains(path))
+    /// Whether results are being carried out of a window right now: with one pointer, any files
+    /// held over a window meanwhile are those.
+    pub fn is_carrying(&self) -> bool {
+        self.carrying
     }
 
     /// Carries a result out of the window it was pressed in, or every result put in place with
@@ -433,25 +471,25 @@ impl Gracil {
                 .filter_map(|job| placed(job.id))
                 .collect(),
         };
-        if paths.is_empty() || !self.carried.is_empty() {
+        if paths.is_empty() || self.carrying {
             return;
         }
         // Known as Gracil's own before they set out, in case they come straight back.
-        self.carried.clone_from(&paths);
+        self.carrying = true;
         let (done, ended) = futures::channel::oneshot::channel();
         let started = gracil_windows::carry_out(handle, paths, move |carried| {
             let _ = done.send(carried);
         });
         if let Err(error) = started {
             warn!(%error, "could not carry results out of the window");
-            self.carried.clear();
+            self.carrying = false;
             return;
         }
         cx.spawn(async move |this, cx| {
             let carried = ended.await;
             let _ = this.update(cx, |this, cx| {
                 this.act(cx, |this, _| {
-                    this.carried.clear();
+                    this.carrying = false;
                     match carried {
                         Ok(Ok(gracil_windows::Carried::Away)) if !this.settings.shared_result => {
                             this.settings.shared_result = true;
@@ -500,7 +538,7 @@ impl Gracil {
 
     /// How the work goes, as the tray's picture and the words beside it.
     pub(super) fn look(&self) -> (TrayState, String) {
-        // Like the ring: the whole list when there is more than one file (ADR 0034, item 13).
+        // Like the line around the picture: the whole list when there is more than one file (ADR 0034, item 13).
         let done = self.working().map(|job| {
             self.list_progress()
                 .map_or(job.fraction.unwrap_or(0.0), |list| list.fraction)

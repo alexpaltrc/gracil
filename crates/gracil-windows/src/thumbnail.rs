@@ -45,10 +45,10 @@ pub fn thumbnail(path: &Path, side: u32, cached: bool) -> io::Result<Picture> {
 }
 
 /// Keeps COM started on this thread while it is used.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         // SAFETY: takes no pointers; a success is matched by the call in `drop`. A thread that
         // already uses COM another way keeps its own, which serves as well.
         #[allow(unsafe_code)]

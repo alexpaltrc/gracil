@@ -1,9 +1,9 @@
 //! The list: every file with its picture, how it goes and what can be done with it.
 
 use gpui::{
-    AnyElement, AnyWindowHandle, App, Div, DragMoveEvent, Empty, Entity, ListAlignment, ListOffset,
-    ListState, MouseButton, MouseMoveEvent, Role, SharedString, Stateful, Window, div, list, point,
-    prelude::*, px,
+    AnyElement, AnyWindowHandle, App, Div, DragMoveEvent, Empty, Entity, FocusHandle,
+    ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, Role,
+    SharedString, Stateful, Window, div, list, point, prelude::*, px,
 };
 use gracil_core::job::JobState;
 use gracil_core::queue::{Job, JobId};
@@ -26,6 +26,9 @@ const WIDE: f32 = 56.0;
 /// Rows drawn past each edge, so scrolling never shows a gap.
 const PAST: f32 = 160.0;
 
+/// How far the pointer goes, with the button down, before it is carrying something.
+const PULLED: f64 = 4.0;
+
 /// What decides how tall the rows are and which file is on each.
 type Shape = (usize, Option<JobId>, usize, bool, u32);
 
@@ -46,6 +49,11 @@ impl Files {
             shape: None,
             held: 0.0,
         }
+    }
+
+    #[cfg(test)]
+    pub fn top_row(&self) -> usize {
+        self.rows.logical_scroll_top().item_ix
     }
 
     /// Takes in what changed on the list, staying where it was scrolled to.
@@ -78,6 +86,7 @@ impl Files {
 
     pub fn draw(&self, gracil: &Entity<Gracil>, words: SharedString) -> impl IntoElement + use<> {
         let gracil = gracil.clone();
+        let rows = self.rows.clone();
         div()
             .id("files")
             .role(Role::List)
@@ -85,7 +94,15 @@ impl Files {
             .size_full()
             .child(
                 list(self.rows.clone(), move |index, window, cx| {
-                    row(index, &gracil, window, cx)
+                    let focus = follow_focus(index, &rows, window, cx);
+                    let heading = gracil.read(cx).heading(index);
+                    let row = row(index, &gracil, window, cx);
+                    div()
+                        .track_focus(&focus)
+                        .w_full()
+                        .children(heading.map(|words| self::heading(words, cx)))
+                        .child(row)
+                        .into_any_element()
                 })
                 .size_full(),
             )
@@ -99,7 +116,7 @@ impl Files {
         palette: &Palette,
         press: impl Fn(f32, &mut Window, &mut App) + 'static,
         pull: impl Fn(f32, &mut Window, &mut App) + 'static,
-        release: impl Fn(&mut Window, &mut App) + 'static,
+        release: impl Fn(&mut Window, &mut App) + Clone + 'static,
     ) -> Option<AnyElement> {
         let most = f32::from(self.rows.max_offset_for_scrollbar().y);
         if most <= 1.0 {
@@ -117,6 +134,7 @@ impl Files {
             .top(px(top))
             .w(px(12.0))
             .h(px(thumb))
+            .occlude()
             .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                 window.prevent_default();
                 cx.stop_propagation();
@@ -125,6 +143,10 @@ impl Files {
             .on_drag(Pull, |_, _, _, cx| cx.new(|_| Empty))
             .on_drag_move(move |event: &DragMoveEvent<Pull>, window, cx| {
                 pull(f32::from(event.event.position.y), window, cx);
+            })
+            .on_mouse_up(MouseButton::Left, {
+                let release = release.clone();
+                move |_, window, cx| release(window, cx)
             })
             .on_mouse_up_out(MouseButton::Left, move |_, window, cx| release(window, cx))
             .child(
@@ -159,6 +181,43 @@ impl Files {
     }
 }
 
+/// Brings a row in view when the keyboard comes to it, with the ones around it: only what is in
+/// view can be the keyboard's next stop.
+fn follow_focus(index: usize, rows: &ListState, window: &mut Window, cx: &mut App) -> FocusHandle {
+    let state = window.use_keyed_state(("row focus", index), cx, |_, cx| {
+        (cx.focus_handle().tab_stop(false), false)
+    });
+    let (handle, was) = state.read(cx).clone();
+    let is = window.last_input_was_keyboard() && handle.contains_focused(window, cx);
+    if is != was {
+        state.update(cx, |state, _| state.1 = is);
+        if is {
+            let rows = rows.clone();
+            window.defer(cx, move |window, _| {
+                let last = rows.item_count().saturating_sub(1);
+                for row in [(index + 1).min(last), index.saturating_sub(1), index] {
+                    rows.scroll_to_reveal_item(row);
+                }
+                window.refresh();
+            });
+        }
+    }
+    handle
+}
+
+/// What the files that follow have in common.
+fn heading(words: String, cx: &App) -> Div {
+    let scale = theme::text_scale(cx);
+    div()
+        .h(px(28.0 * scale))
+        .px(px(22.0))
+        .flex()
+        .items_end()
+        .pb(px(2.0 * scale))
+        .caption()
+        .child(words)
+}
+
 fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App) -> AnyElement {
     let palette = theme::palette(window, cx);
     let scale = theme::text_scale(cx);
@@ -186,7 +245,15 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
         _ => String::new(),
     };
     let note = match (sizes, job.state) {
-        (Some(sizes), _) => format!("{} · {}", text.change(sizes), status.label),
+        (Some(sizes), _) => [
+            Some(text.change(sizes)),
+            scene::new_format(state, id),
+            Some(status.label.clone()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · "),
         (None, JobState::Compressing) => text.compressing.to_owned(),
         _ => status.label.clone(),
     };
@@ -201,6 +268,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
         .filter(|words| !words.is_empty())
         .collect::<Vec<_>>()
         .join(". ");
+    let folder_hint = show_in_folder_hint(state, id);
     let group: SharedString = format!("row {index}").into();
 
     let act = |name: &'static str| (name, index);
@@ -234,7 +302,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
             )
         })
         .when(!waiting, |actions| {
-            let press = tell(gracil, move |gracil, _| gracil.show_in_folder(id));
+            let press = tell(gracil, move |gracil, cx| gracil.show_in_folder(id, cx));
             actions.child(
                 Button::round(
                     act("folder"),
@@ -243,6 +311,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
                     28.0,
                     press,
                 )
+                .hint(folder_hint)
                 .within(group.clone()),
             )
         })
@@ -289,7 +358,8 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
                 } else {
                     palette.soft
                 })
-                .truncate()
+                // Large text takes as many lines as it needs.
+                .when(scale <= 1.5, Styled::truncate)
                 .child(note),
         )
         .when_some(reason, |words, reason| {
@@ -307,7 +377,8 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
         .w_full()
         .min_h(px(ROW * scale))
         .pl(px(20.0))
-        .pr(px(20.0))
+        // Its number ends where the words of the controls around the list do.
+        .pr(px(22.0))
         .flex()
         .items_start()
         .gap(px(16.0))
@@ -364,7 +435,7 @@ fn thumbnail(
             4.0,
             1.0,
             picture.as_ref(),
-            job.kind,
+            (job.kind, 1.0),
             palette,
             scale,
         ))
@@ -383,13 +454,43 @@ pub fn carried_out(
     gracil: &Entity<Gracil>,
     which: Option<JobId>,
 ) -> Stateful<Div> {
+    let (down, up, out) = (gracil.clone(), gracil.clone(), gracil.clone());
     let gracil = gracil.clone();
-    element.on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
-        if event.pressed_button == Some(MouseButton::Left) {
+    element
+        .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+            down.update(cx, |gracil, _| {
+                gracil.pressed = Some((which, event.position))
+            });
+        })
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            up.update(cx, |gracil, _| gracil.pressed = None);
+        })
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+            out.update(cx, |gracil, _| gracil.pressed = None);
+        })
+        .on_mouse_move(move |event: &MouseMoveEvent, window, cx| {
+            // Files coming from elsewhere move over it with the button down too.
+            if event.pressed_button != Some(MouseButton::Left) || cx.has_active_drag() {
+                return;
+            }
             let from: AnyWindowHandle = window.window_handle();
-            gracil.update(cx, |gracil, cx| gracil.carry(from, which, cx));
-        }
-    })
+            gracil.update(cx, |gracil, cx| {
+                if let Some((which, at)) = gracil.pressed
+                    && (event.position - at).magnitude() > PULLED
+                {
+                    gracil.pressed = None;
+                    gracil.carry(from, which, cx);
+                }
+            });
+        })
+}
+
+/// What the button that shows a file in its folder says: where that is, too.
+pub fn show_in_folder_hint(gracil: &Gracil, id: JobId) -> String {
+    match gracil.where_is(id) {
+        Some(path) => format!("{}\n{}", gracil.text.show_in_folder, path.display()),
+        None => gracil.text.show_in_folder.to_owned(),
+    }
 }
 
 /// The line above the rows: what can be done with many of them at once.

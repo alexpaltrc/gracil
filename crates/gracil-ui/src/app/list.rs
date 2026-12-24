@@ -27,32 +27,43 @@ impl Taken {
 
 /// The picker shows videos and images by default. Only a convenience: any video FFmpeg reads is
 /// accepted.
-pub(super) async fn choose_files(text: &'static Text) -> Vec<PathBuf> {
+pub(super) fn choose_files(
+    text: &'static Text,
+    over: Option<&Window>,
+) -> impl Future<Output = Vec<PathBuf>> + 'static + use<> {
     let media: Vec<&str> = gracil_core::media::VIDEO_EXTENSIONS
         .iter()
         .chain(gracil_core::media::IMAGE_EXTENSIONS)
         .copied()
         .collect();
-    rfd::AsyncFileDialog::new()
-        .set_title(text.choose_files)
+    let picked = picker(text.choose_files, over)
         .add_filter(text.media_filter, &media)
         .add_filter(text.all_files_filter, &["*"])
-        .pick_files()
-        .await
+        .pick_files();
+    async { paths(picked.await) }
+}
+
+pub(super) fn choose_folders(
+    text: &'static Text,
+    over: Option<&Window>,
+) -> impl Future<Output = Vec<PathBuf>> + 'static + use<> {
+    let picked = picker(text.choose_folders, over).pick_folders();
+    async { paths(picked.await) }
+}
+
+fn picker(title: &str, over: Option<&Window>) -> rfd::AsyncFileDialog {
+    let picker = rfd::AsyncFileDialog::new().set_title(title);
+    match over {
+        Some(window) => picker.set_parent(window),
+        None => picker,
+    }
+}
+
+fn paths(picked: Option<Vec<rfd::FileHandle>>) -> Vec<PathBuf> {
+    picked
         .unwrap_or_default()
         .into_iter()
         .map(|file| file.path().to_owned())
-        .collect()
-}
-
-pub(super) async fn choose_folders(text: &'static Text) -> Vec<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_title(text.choose_folders)
-        .pick_folders()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|folder| folder.path().to_owned())
         .collect()
 }
 
@@ -373,10 +384,6 @@ impl Gracil {
             .collect();
         let removed = self.queue.remove_all(&ids);
         let taken: Vec<Taken> = removed.into_iter().map(|job| self.taken(job)).collect();
-        if self.queue.is_empty() {
-            // The empty window has no list to fold away.
-            self.list_open = false;
-        }
         if taken.is_empty() {
             return;
         }

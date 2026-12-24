@@ -11,7 +11,8 @@ use gpui::{
 };
 
 use super::controls::{
-    self, Back, Button, ChooseFiles, ChooseFolders, NextControl, Paste, PreviousControl, Undo, tell,
+    self, Back, Button, ChooseFiles, ChooseFolders, Hint, NextControl, Paste, PreviousControl,
+    Undo, tell,
 };
 use super::files::{self, Files};
 use super::icons::{Icon, icon};
@@ -46,6 +47,8 @@ pub struct MainWindow {
     /// What else may need a hand, and how much of it is seen.
     noticed: Option<Notice>,
     notice: Spring,
+    /// How much room it has over the open list, when it can't wait.
+    told: Spring,
     /// How much of the controls that can wait is seen, and of those that are not always there.
     controls: Spring,
     adding: Spring,
@@ -61,7 +64,6 @@ pub struct MainWindow {
     pointed: bool,
     /// Files from File Explorer are held over the window.
     held_over: bool,
-    title: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -93,6 +95,7 @@ impl MainWindow {
             said: Words::new(),
             noticed: None,
             notice: Spring::light(1.0),
+            told: Spring::share(0.0),
             controls: Spring::light(0.0),
             adding: Spring::light(0.0),
             stopping: Spring::light(0.0),
@@ -104,7 +107,6 @@ impl MainWindow {
             chosen: Spring::share(chosen),
             pointed: false,
             held_over: false,
-            title: String::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -132,6 +134,11 @@ impl MainWindow {
     #[cfg(test)]
     pub fn middle_is_taken(&self) -> bool {
         self.stage.someone_in_the_middle()
+    }
+
+    #[cfg(test)]
+    pub fn top_row(&self) -> usize {
+        self.files.top_row()
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
@@ -175,7 +182,7 @@ impl MainWindow {
         let always = state.always();
         let busy = state.left() > 0;
         // Elsewhere there is a button for it.
-        let removable = scene.moment == Moment::Choosing && state.any_removable();
+        let removable = scene.moment == Moment::Choosing && !open && state.any_removable();
         let can_pause = state.paused || state.being_worked_on() > 0;
         self.open.send(f32::from(open), now);
         self.unfolded.send(f32::from(self.setting), now);
@@ -185,13 +192,6 @@ impl MainWindow {
             || window.last_input_was_keyboard()
             || scene.moment == Moment::Empty;
         self.controls.send(f32::from(wanted), now);
-
-        if state.emptying && self.open.value() < 0.3 {
-            let gracil = self.gracil.clone();
-            cx.defer(move |cx| {
-                gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::list_folded));
-            });
-        }
 
         let lit = self.held_over;
         let mut moving = self.gracil.clone().update(cx, |gracil, cx| {
@@ -214,6 +214,7 @@ impl MainWindow {
             moving
         });
         moving |= self.said.follow(scene, now, still);
+        self.told.send(f32::from(open && is_told(scene)), now);
         let notice = self.said.said(scene).notice;
         if self.noticed.map(|it| std::mem::discriminant(&it))
             != notice.map(|it| std::mem::discriminant(&it))
@@ -222,9 +223,11 @@ impl MainWindow {
         }
         self.noticed = notice;
         self.notice.send(1.0, now);
-        self.adding
-            .send(f32::from(scene.moment != Moment::Empty), now);
+        // An empty window has its own buttons for that.
+        let adding = scene.moment != Moment::Empty || scene.offers();
+        self.adding.send(f32::from(adding), now);
         self.stopping.send(f32::from(busy), now);
+        self.stopping.moves(now, still);
         // It takes the place of the one to stop, once that has gone.
         let clear = removable && self.stopping.value() <= 0.0;
         self.clearing.send(f32::from(clear), now);
@@ -234,6 +237,7 @@ impl MainWindow {
         for spring in [
             &mut self.open,
             &mut self.notice,
+            &mut self.told,
             &mut self.controls,
             &mut self.adding,
             &mut self.stopping,
@@ -245,6 +249,12 @@ impl MainWindow {
         ] {
             moving |= spring.moves(now, still);
         }
+        if self.gracil.read(cx).emptying && self.open.value() < 0.3 {
+            let gracil = self.gracil.clone();
+            cx.defer(move |cx| {
+                gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::list_folded));
+            });
+        }
         if moving {
             window.request_animation_frame();
         }
@@ -253,7 +263,12 @@ impl MainWindow {
     /// The number or the few words; the file's name, or how the list goes, which opens it; and what
     /// else there is to know. `aside`, from 0 to 1, they go from the middle to the left.
     fn words(&self, scene: &Scene, aside: f32, palette: &Palette, cx: &App) -> Div {
-        let text = self.gracil.read(cx).text;
+        let state = self.gracil.read(cx);
+        let text = state.text;
+        let path = scene
+            .centre
+            .and_then(|id| state.where_is(id))
+            .map(|path| path.display().to_string());
         let lit = self.held_over;
         let big = if lit && scene.moment == Moment::Empty {
             text.release_to_add.to_owned()
@@ -300,7 +315,7 @@ impl MainWindow {
                 words.child(if scene.lists {
                     line(
                         div()
-                            .opacity(self.said.number_seen())
+                            .opacity(self.said.name_seen())
                             // Its words against the others, not its edge.
                             .ml(px(-8.0 * aside))
                             .child(self.list_button(scene, cx)),
@@ -308,14 +323,22 @@ impl MainWindow {
                 } else {
                     line(
                         div()
-                            .opacity(fresh)
+                            .opacity(self.said.name_seen())
                             .body()
                             .steady()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_middle()
                             .when(centred, Styled::text_center)
-                            .child(scene.name.clone()),
+                            .child(
+                                div()
+                                    .id("name")
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .text_ellipsis_middle()
+                                    .when_some(path, |name, path| name.tooltip(Hint::of(path)))
+                                    .child(scene.name.clone()),
+                            ),
                     )
                 })
             })
@@ -378,6 +401,12 @@ impl MainWindow {
             (text.new_batch, clear)
         };
         match scene.moment {
+            // Whoever left files behind most likely came back for them.
+            Moment::Empty if scene.offers() => vec![Button::main(
+                "resume",
+                text.carry_on,
+                tell(gracil, Gracil::continue_unfinished),
+            )],
             Moment::Empty => vec![
                 Button::main(
                     "files",
@@ -412,8 +441,9 @@ impl MainWindow {
                 // One of the files saved, or the only one there is.
                 let shown = scene.done.first().copied().or(scene.centre);
                 let show = |id| {
-                    let show = tell(gracil, move |gracil, _| gracil.show_in_folder(id));
-                    ("folder", text.show_in_folder, show)
+                    let show = tell(gracil, move |gracil, cx| gracil.show_in_folder(id, cx));
+                    Button::main("folder", text.show_in_folder, show)
+                        .hint(files::show_in_folder_hint(state, id))
                 };
                 let review = tell(gracil, |gracil, _| gracil.show_problem());
                 let mut actions = Vec::new();
@@ -426,9 +456,9 @@ impl MainWindow {
                         tell(gracil, Gracil::retry),
                     ));
                 } else if scene.is_number
-                    && let Some((id, words, show)) = shown.map(show)
+                    && let Some(show) = shown.map(show)
                 {
-                    actions.push(Button::main(id, words, show));
+                    actions.push(show);
                 }
                 actions.push(if actions.is_empty() {
                     Button::main("new", words, clear)
@@ -471,22 +501,35 @@ impl MainWindow {
                     .small()
                     .into_any_element()
             };
+        let pending = |count| {
+            press("pending", text.ready(count), |gracil, _| {
+                gracil.show_pending();
+            })
+        };
         let parts: Vec<AnyElement> = match scene.notice? {
             Notice::Cleared => vec![
                 said(text.list_cleared.to_owned()),
                 press("undo", text.undo.to_owned(), Gracil::undo_clear),
             ],
             Notice::NothingFound => vec![said(text.no_files_found.to_owned())],
-            Notice::Attention(count) => vec![
-                Button::quiet(
+            Notice::Attention(count) => {
+                let waiting = state.waiting_count();
+                let also = waiting > usize::from(scene.moment != Moment::Working);
+                let attention = Button::quiet(
                     "attention",
                     text.need_attention(count),
                     tell(gracil, |gracil, _| gracil.show_problem()),
                 )
                 .small()
-                .marked()
-                .into_any_element(),
-            ],
+                .marked();
+                [
+                    Some(attention.into_any_element()),
+                    also.then(|| pending(waiting)),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
+            }
             Notice::Listed => {
                 let files = state.queue.len();
                 vec![
@@ -497,27 +540,31 @@ impl MainWindow {
                         .into_any_element(),
                 ]
             }
-            Notice::Pending(count) => {
-                vec![press("pending", text.ready(count), |gracil, _| {
-                    gracil.show_pending()
-                })]
-            }
-            Notice::Unfinished(count) => vec![
-                said(text.unfinished(count)),
-                press(
-                    "resume",
-                    text.carry_on.to_owned(),
-                    Gracil::continue_unfinished,
-                ),
-                Button::round(
+            Notice::Pending(count) => vec![pending(count)],
+            Notice::Unfinished(count) => {
+                let resume = (scene.moment != Moment::Empty).then(|| {
+                    press(
+                        "resume",
+                        text.carry_on.to_owned(),
+                        Gracil::continue_unfinished,
+                    )
+                });
+                let forget = Button::round(
                     "forget",
                     text.forget_unfinished,
                     Icon::Close,
                     24.0,
                     tell(gracil, |gracil, _| gracil.forget_unfinished()),
-                )
-                .into_any_element(),
-            ],
+                );
+                [
+                    Some(said(text.unfinished(count))),
+                    resume,
+                    Some(forget.into_any_element()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
+            }
             Notice::Shareable => vec![said((text.drag_out)(scene.done.len()).to_owned())],
         };
         Some(
@@ -651,8 +698,8 @@ impl MainWindow {
             let mut place = -1.0;
             text.always_choices.map(|name| {
                 place += 1.0;
-                // Not under a mark at rest, which may be fading.
-                let covered = under && (at - place).abs() < 0.001;
+                // Not under a mark that is there, or as good as there: it may be fading.
+                let covered = under && (at - place).abs() < 0.02;
                 div()
                     .w(px(step))
                     .h_full()
@@ -801,6 +848,14 @@ impl MainWindow {
     }
 }
 
+/// Whether what else there is to know has to be seen with the list open as well.
+fn is_told(scene: &Scene) -> bool {
+    matches!(
+        scene.notice,
+        Some(Notice::Cleared | Notice::NothingFound | Notice::Unfinished(_))
+    )
+}
+
 /// How far the stage has gone to its corner when the list is `open` this far: ahead of the words,
 /// which come up beside it once it is there.
 fn stage_share(open: f32) -> f32 {
@@ -816,13 +871,14 @@ fn place_of(choice: Option<Choice>) -> f32 {
 }
 
 /// The room for the stage in a window this large, once the words have theirs.
-fn room(width: f32, height: f32, scale: f32) -> Room {
+fn room(width: f32, height: f32, scale: f32, pixels: f32) -> Room {
     let tall = (height - 28.0 - 250.0 * scale).clamp(56.0, 320.0);
     let wide = (tall * 1.3).min(width - 208.0).max(tall);
     let aside = wide / 2.0 + 50.0;
     Room {
         middle: Rect::new((width - wide) / 2.0, 28.0, wide, tall),
         aside: (aside + 54.0 <= width / 2.0 && tall >= 96.0).then_some(aside),
+        scale: pixels,
     }
 }
 
@@ -832,15 +888,10 @@ impl Render for MainWindow {
         let scale = theme::text_scale(cx);
         let view = window.viewport_size();
         let (width, height) = (f32::from(view.width), f32::from(view.height));
-        let room = room(width, height, scale);
+        let room = room(width, height, scale, window.scale_factor());
         let mut scene = Scene::of(self.gracil.read(cx));
         self.advance(&mut scene, room, window, cx);
 
-        let title = self.gracil.read(cx).title();
-        if self.title != title {
-            window.set_window_title(&title);
-            self.title = title;
-        }
         let reveal = self.gracil.update(cx, |gracil, _| gracil.reveal.take());
         self.files.follow(self.gracil.read(cx), reveal, scale);
 
@@ -852,7 +903,10 @@ impl Render for MainWindow {
         let foot = if leaving { 0.0 } else { FOOT * scale.min(1.5) };
         let header = HEADER.max(12.0 + 72.0 * scale + 8.0);
         let bar = 32.0 * scale;
-        let list_height = (height - header - bar - foot).max(0.0);
+        // What can't wait goes over the list while it is open, which makes room for it.
+        let told = self.told.value().clamp(0.0, 1.0);
+        let line = 28.0 * scale * told;
+        let list_height = (height - header - bar - line - foot).max(0.0);
 
         let stage = self
             .stage
@@ -876,15 +930,19 @@ impl Render for MainWindow {
                         div()
                             .opacity(stretch(fresh, 0.35, 1.0))
                             .flex()
-                            .flex_wrap()
                             .justify_center()
                             .gap(px(8.0))
-                            // The last one has no edge to be seen: its words end the line.
-                            .when(actions.len() > 1, |line| line.pl(px(14.0)))
+                            .map(|line| match actions.len() {
+                                // Too large to share a line.
+                                2.. if scale > 2.0 => line.flex_col().items_center(),
+                                // The last one has no edge to be seen: its words end the line.
+                                2.. => line.pl(px(14.0)),
+                                _ => line,
+                            })
                             .children(actions)
                     });
-                    // What needs a look is part of how it went; the rest is only by the way.
-                    if matches!(said.notice, Some(Notice::Attention(_))) {
+                    // What the buttons are about goes before them; the rest is only by the way.
+                    if matches!(said.notice, Some(Notice::Attention(_))) || said.offers() {
                         under.children(notice).children(actions)
                     } else {
                         under.children(actions).children(notice)
@@ -945,7 +1003,14 @@ impl Render for MainWindow {
                         .left_0()
                         .right_0()
                         .top_0()
-                        .h(px(bar + list_height))
+                        .h(px(line + bar + list_height))
+                        .when(told > 0.0, |list| {
+                            let told = is_told(&said)
+                                .then(|| self.notice(&said, &palette, cx))
+                                .flatten()
+                                .map(|line| line.justify_start().px(px(22.0)).opacity(told));
+                            list.child(div().h(px(line)).overflow_hidden().children(told))
+                        })
                         .child(files::bar(&self.gracil, cx))
                         .child(
                             div()
@@ -994,8 +1059,8 @@ impl Render for MainWindow {
                 cx.notify();
             }))
             .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    let ours = this.gracil.read(cx).is_carrying(event.drag(cx).paths());
+                cx.listener(|this, _: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let ours = this.gracil.read(cx).is_carrying();
                     if !this.held_over && !ours {
                         this.held_over = true;
                         cx.notify();

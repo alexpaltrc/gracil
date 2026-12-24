@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{
-    AnyWindowHandle, AppContext as _, Entity, Pixels, Size, TestAppContext,
-    TestBackgroundExecutorExt as _, px, size,
+    AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, Pixels, PlatformInput,
+    Size, TestAppContext, TestBackgroundExecutorExt as _, point, px, size,
 };
 use gracil_core::job::JobEvent;
 
@@ -166,6 +166,15 @@ impl Stand {
         });
     }
 
+    fn input(&mut self, event: PlatformInput) {
+        self.cx
+            .update_window(self.window, |_, window, cx| {
+                window.dispatch_event(event, cx);
+            })
+            .unwrap();
+        self.frame();
+    }
+
     fn frame(&mut self) {
         self.cx.executor().advance_clock(FRAME);
         self.cx.run_until_parked_with_frame();
@@ -269,6 +278,71 @@ fn nothing_is_drawn_at_rest() {
         stand.finish(id, copied());
     }
     still(&mut stand, "finished");
+
+    // The small window has no room for the files that wait, and must not keep trying.
+    let mut stand = Stand::new(true, Palette::new(true, None), 1.0, Some(Choice::SaveCopy));
+    working(&mut stand, 6, 1);
+    still(&mut stand, "files wait in the mini-window");
+}
+
+/// The keyboard goes past the rows in view, and the list follows it.
+#[test]
+fn the_list_follows_the_keyboard() {
+    let mut stand = Stand::main();
+    finished(&mut stand, 30, false);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    let top = |stand: &mut Stand| {
+        let window = stand.window.downcast::<MainWindow>().unwrap();
+        window
+            .read_with(&stand.cx, |window, _| window.top_row())
+            .unwrap()
+    };
+    assert_eq!(top(&mut stand), 0);
+    for _ in 0..40 {
+        stand.press("tab");
+        stand.frame();
+    }
+    assert!(top(&mut stand) > 8, "stayed at row {}", top(&mut stand));
+}
+
+/// Whatever empties the list, the empty window has its own buttons in view.
+#[test]
+fn an_empty_list_is_never_open() {
+    let mut stand = Stand::main();
+    let ids = stand.add(2);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    for id in ids {
+        stand.change(|gracil| gracil.remove(id));
+    }
+    assert!(!stand.see(|gracil| gracil.list_open));
+
+    let ids = stand.add(3);
+    stand.compress(ids[0], 0.3);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.change(Gracil::stop);
+    assert!(!stand.see(|gracil| gracil.list_open));
+}
+
+/// Files held over the window are looked through once let go, and never start carrying out the
+/// results they pass over.
+#[test]
+fn files_are_dropped_over_the_results() {
+    let mut stand = Stand::main();
+    finished(&mut stand, 3, false);
+    stand.settle();
+    let paths = ExternalPaths(vec![PathBuf::from(r"C:\Fotos\Nueva.jpg")].into());
+    let position = point(px(220.0), px(120.0));
+    let over = |event| PlatformInput::FileDrop(event);
+    stand.input(over(FileDropEvent::Entered { position, paths }));
+    for step in 0..12 {
+        let position = point(px(220.0 + f64::from(step) as f32), px(120.0));
+        stand.input(over(FileDropEvent::Pending { position }));
+    }
+    assert!(!stand.see(|gracil| gracil.is_carrying() || gracil.pressed.is_some()));
+    stand.input(over(FileDropEvent::Submit { position }));
+    assert_eq!(stand.see(|gracil| gracil.gathering), 1);
 }
 
 #[test]
@@ -368,7 +442,7 @@ fn captures() {
 
 type Moment = (&'static str, fn(&mut Stand));
 
-const MOMENTS: [Moment; 13] = [
+const MOMENTS: [Moment; 14] = [
     ("1-vacia", |_| {}),
     ("2-comprimiendo", |stand| working(stand, 8, 3)),
     ("3-lista", |stand| {
@@ -409,6 +483,15 @@ const MOMENTS: [Moment; 13] = [
         stand.finish(ids[0], ready());
     }),
     ("mini-3-final", |stand| finished(stand, 3, false)),
+    ("mini-4-fallo", |stand| {
+        let ids = stand.add(3);
+        for id in &ids[..2] {
+            stand.compress(*id, 0.9);
+        }
+        stand.finish(ids[0], Outcome::Failed(Failure::Unreadable));
+        stand.finish(ids[1], copied());
+        stand.change(|gracil| gracil.problem_in_mini = Some(ids[0]));
+    }),
 ];
 
 fn working(stand: &mut Stand, files: usize, done: usize) {

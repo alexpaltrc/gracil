@@ -48,7 +48,7 @@ impl Gracil {
     }
 
     /// Stops every file being worked on, leaving their originals as they were, and leaves once
-    /// they have tidied up (see `update`). Files still waiting are not started.
+    /// they have tidied up (see `settle`). Files still waiting are not started.
     pub fn exit_now(&mut self) {
         self.remember_main_position();
         self.exiting = true;
@@ -160,8 +160,9 @@ impl Gracil {
         list
     }
 
-    /// Keeps the list of unfinished files when it has changed, at most every [`keep_every`],
-    /// and at once when nothing is left, so a finished list is never offered again.
+    /// Keeps the list of unfinished files when it has changed, at most every [`keep_every`]
+    /// while there is work under way, and at once when there is none: nothing would bring it here
+    /// again, and a finished file must never be offered.
     pub(super) fn keep_unfinished(&mut self) {
         let likeness = (
             self.summary.left,
@@ -171,9 +172,10 @@ impl Gracil {
             self.looks.len(),
         );
         let nothing_left = likeness.0 == 0 && likeness.1 == 0 && likeness.3 == 0 && likeness.4 == 0;
+        let at_rest = self.running.is_empty() && self.looks.is_empty();
         let due = match self.kept {
             Some((kept, _)) if kept == likeness => false,
-            Some((_, at)) => nothing_left || at.elapsed() >= keep_every(self.queue.len()),
+            Some((_, at)) => at_rest || at.elapsed() >= keep_every(self.queue.len()),
             // Nothing kept yet this time: a list from last time stays until it is let go.
             None => !nothing_left,
         };

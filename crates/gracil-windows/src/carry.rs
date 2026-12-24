@@ -40,8 +40,9 @@ pub fn copied_paths() -> Vec<PathBuf> {
     clipboard_win::get_clipboard(clipboard_win::formats::FileList).unwrap_or_default()
 }
 
-/// Opens File Explorer with the given file selected.
+/// Opens File Explorer with the given file selected. It may wait for the drive the file is on.
 pub fn show_in_folder(path: &Path) -> io::Result<()> {
+    let _com = crate::thumbnail::Com::start();
     let item = Items::of(&[path])?;
     // SAFETY: the whole item list stays alive through the call. With no array of children,
     // Windows opens the item's parent and selects the item itself.

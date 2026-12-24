@@ -82,7 +82,7 @@ pub struct Summary {
     /// Files in this round, and how many of them are done.
     pub(super) round: usize,
     pub(super) round_done: usize,
-    /// Files being compressed, whose progress moves the ring between whole files.
+    /// Files being compressed, whose progress moves the line between whole files.
     pub(super) compressing: Vec<JobId>,
     /// Results not put in place yet, chosen for or not.
     pub(super) ready: usize,
@@ -468,6 +468,21 @@ impl Gracil {
         }
     }
 
+    /// What the files from row `index` on have in common, on the first of each kind, when a
+    /// finished list has more than one.
+    pub fn heading(&self, index: usize) -> Option<String> {
+        let counts = self.results.counts?;
+        let kinds = counts.iter().filter(|&&count| count > 0).count();
+        let mut first = 0;
+        for (turn, count) in counts.into_iter().enumerate() {
+            if index == first && count > 0 && kinds > 1 {
+                return Some(self.text.turn(turn, count));
+            }
+            first += count;
+        }
+        None
+    }
+
     /// The row of the list file `id` is on.
     pub fn row_of(&self, id: JobId) -> Option<usize> {
         match self.results.counts {
@@ -606,9 +621,9 @@ impl Gracil {
         self.estimate.time_left()
     }
 
-    /// How far along the whole list is, for the ring and the tray, when this round of work has
-    /// more than one file (ADR 0034, item 13): one equal part per file, and the files being
-    /// compressed partway through theirs. Adding files makes the parts smaller, so the marble
+    /// How far along the whole list is, for the line around the picture and the tray, when this
+    /// round of work has more than one file (ADR 0034, item 13): one equal part per file, and the
+    /// files being compressed partway through theirs. Adding files makes the parts smaller, so the marble
     /// moves back a little. While folders are still being looked through, more files may come,
     /// so it counts one more file than it knows of and never fills before the real end.
     pub fn list_progress(&self) -> Option<ListProgress> {

@@ -167,9 +167,19 @@ impl Scene {
         if gracil.mini_shows_problem()
             && let Some(job) = gracil.mini_job()
         {
-            return Self::problem(gracil, job);
+            return Self::problem(gracil, job).naming_format(gracil);
         }
-        Self::about(gracil, gracil.mini_job())
+        Self::about(gracil, gracil.mini_job()).naming_format(gracil)
+    }
+
+    /// Where the ways to save leave no room for more, a change of format goes with the name.
+    fn naming_format(mut self, gracil: &Gracil) -> Self {
+        if self.moment == Moment::Choosing
+            && let Some(format) = self.centre.and_then(|id| new_format(gracil, id))
+        {
+            self.name = format!("{} → {format}", self.name);
+        }
+        self
     }
 
     fn about(gracil: &Gracil, job: Option<&Job>) -> Self {
@@ -219,7 +229,6 @@ impl Scene {
         match outcome {
             Some(Outcome::Ready {
                 sizes,
-                extension,
                 placing,
                 problem,
                 ..
@@ -229,10 +238,10 @@ impl Scene {
                     Some(failure) => text.failure(*failure).to_owned(),
                     None if *placing => text.saving.to_owned(),
                     // A change of format is said before choosing.
-                    None if job.path.extension() != Some(extension) => {
-                        format!("{change} · {}", extension.to_string_lossy().to_uppercase())
-                    }
-                    None => change,
+                    None => match new_format(gracil, job.id) {
+                        Some(format) => format!("{change} · {format}"),
+                        None => change,
+                    },
                 };
                 Self {
                     big: text.shrunk(sizes.smaller_by()),
@@ -326,7 +335,7 @@ impl Scene {
         let held = gracil.paused || gracil.waiting_for_battery(job.state);
         let how = match gracil.time_left() {
             _ if gracil.gathering > 0 => text.looking_for_more.to_owned(),
-            Some(time) if job.state == JobState::Compressing && !held => text.time_left(time),
+            Some(time) if !held => text.time_left(time),
             // The number above is the only one: how far this file is, its picture says.
             _ if job.state == JobState::Compressing && !held => text.compressing.to_owned(),
             _ => status.label,
@@ -394,6 +403,11 @@ impl Scene {
             };
         }
         let change = text.change(sizes);
+        // Copies take room of their own; only replacing frees any.
+        let whole = match text.space_freed(finished) {
+            Some(freed) => format!("{change} · {freed}"),
+            None => (text.copies_size)(&change),
+        };
         // Those that need attention have a line of their own.
         let fine = crate::app::Finished {
             failed: 0,
@@ -403,15 +417,16 @@ impl Scene {
             big: text.shrunk(sizes.smaller_by()),
             is_number: true,
             name: if alone {
-                base.name
+                gracil.saved_name(job.id).unwrap_or(base.name)
             } else {
                 text.summary(&fine)
             },
             note: match (gracil.folder_problem, alone, stopped) {
                 (Some(_), ..) => text.cannot_show_in_folder.to_owned(),
                 (None, true, _) => format!("{change} · {}", status(gracil, job).label),
-                (None, false, false) => change,
-                (None, false, true) => format!("{headline} · {change}"),
+                (None, false, false) => whole,
+                (None, false, true) if finished.failed > 0 => text.need_attention(finished.failed),
+                (None, false, true) => headline,
             },
             weight: if alone {
                 weight_after(sizes.smaller_by())
@@ -463,6 +478,11 @@ impl Scene {
         }
     }
 
+    /// Whether an empty window has files left behind to carry on with.
+    pub fn offers(&self) -> bool {
+        self.moment == Moment::Empty && matches!(self.notice, Some(Notice::Unfinished(_)))
+    }
+
     /// Everything in one sentence, for screen readers.
     pub fn sentence(&self) -> String {
         [&self.big, &self.name, &self.note]
@@ -496,6 +516,9 @@ fn notice(gracil: &Gracil) -> Option<Notice> {
         Some(Notice::Cleared)
     } else if gracil.no_files_found.is_some() {
         Some(Notice::NothingFound)
+    } else if gracil.interrupted() && !gracil.offered.is_empty() {
+        // Carrying on comes first; the words above say what needs attention.
+        Some(Notice::Unfinished(gracil.offered.len()))
     } else if attention > 0 && gracil.queue.len() > 1 {
         Some(Notice::Attention(attention))
     } else if pending > usize::from(!working) {
@@ -507,6 +530,15 @@ fn notice(gracil: &Gracil) -> Option<Notice> {
     } else {
         None
     }
+}
+
+/// The format a result waiting for a choice would have, when it is not its original's.
+pub fn new_format(gracil: &Gracil, id: JobId) -> Option<String> {
+    let Some(Outcome::Ready { extension, .. }) = gracil.outcomes.get(&id) else {
+        return None;
+    };
+    let job = gracil.queue.get(id)?;
+    (job.path.extension() != Some(extension)).then(|| extension.to_string_lossy().to_uppercase())
 }
 
 /// Why nothing can be compressed, when part of Gracil is not where it should be.

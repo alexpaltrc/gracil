@@ -29,7 +29,7 @@ const CORNER: f32 = 8.0;
 /// How long a file stays in the middle at the least, so a run of quick images can be followed.
 const STAYS_FOR: Duration = Duration::from_millis(600);
 /// How long the line is seen closed, once everything is done.
-const CLOSED_FOR: Duration = Duration::from_millis(260);
+const CLOSED_FOR: Duration = Duration::from_millis(180);
 /// How large a file on a pile is drawn, and how far each one peeks out behind the one before.
 const PILED: f32 = 56.0;
 const PEEKS: f32 = 7.0;
@@ -113,13 +113,15 @@ impl Rect {
 pub struct Room {
     pub middle: Rect,
     pub aside: Option<f32>,
+    /// Physical pixels to each logical one.
+    pub scale: f32,
 }
 
 impl Role {
     /// Back to front: the piles, the latest on top; then the middle.
     fn layer(self) -> usize {
         match self {
-            Role::Leaving { .. } => 0,
+            Role::Leaving { .. } | Role::Behind => 0,
             Role::Next(place) | Role::Done(place) => 10 - place.min(9),
             Role::Together(place) => 30 - place.min(9),
             Role::Middle => 40,
@@ -136,6 +138,8 @@ enum Role {
     Done(usize),
     /// Everything is done, and the last files stand together in the middle.
     Together(usize),
+    /// Everything is done, and it goes in behind those that stand together.
+    Behind,
     /// Off the list, on its way out of the window, back to the left if it never got its turn.
     Leaving {
         back: bool,
@@ -170,9 +174,10 @@ struct Shape {
 pub struct Stage {
     actors: Vec<Actor>,
     frame: Shape,
-    /// How far the line has gone, and whether it can be seen.
+    /// How far the line has gone, and whether it can be seen, with what is still to go.
     share: Spring,
     line: Spring,
+    track: Spring,
     /// When it came full circle at the end.
     closed: Option<Instant>,
     /// What color it has, and the one it had, as it turns from one into the other.
@@ -194,7 +199,8 @@ impl Stage {
             actors: Vec::new(),
             frame: Shape::default(),
             share: Spring::share(0.0),
-            line: Spring::light(1.0),
+            line: Spring::light(0.0),
+            track: Spring::light(1.0),
             closed: None,
             tone: (Tone::Going, Tone::Going, Spring::light(1.0)),
             empty: Spring::light(1.0),
@@ -238,7 +244,9 @@ impl Stage {
                     .get(id)
                     .is_some_and(|it| it.sizes().is_some())
             });
-        let cast = cast(scene, middle, standing);
+        // The others come once the line has been seen whole.
+        let gather = still || !self.closes(scene);
+        let cast = cast(scene, middle, standing, gather);
         for actor in &mut self.actors {
             if !cast.iter().any(|(id, _)| *id == actor.id) {
                 actor.role = if let Some(job) = gracil.queue.get(actor.id)
@@ -248,6 +256,7 @@ impl Stage {
                     match actor.role {
                         Role::Next(_) => Role::Next(3),
                         leaving @ Role::Leaving { .. } => leaving,
+                        _ if scene.moment == Moment::Finished && gather => Role::Behind,
                         _ if !job.state.is_finished() => Role::Next(3),
                         _ => Role::Done(3),
                     }
@@ -266,7 +275,12 @@ impl Stage {
             let picture = picture::picture(job, true, cx);
             let index = self.actors.iter().position(|actor| actor.id == id);
             let is_new = index.is_none();
-            if is_new && matches!(role, Role::Next(3..) | Role::Done(3..)) {
+            // Nor is there anything to see of a pile there is no room for.
+            let unseen = match role {
+                Role::Next(place) | Role::Done(place) => place > 2 || room.aside.is_none(),
+                _ => false,
+            };
+            if is_new && unseen {
                 continue;
             }
             let index = index.unwrap_or_else(|| {
@@ -303,13 +317,16 @@ impl Stage {
                 }
             }
         }
-        // Whoever waits comes from here; the drop point is only for the files just dropped.
-        self.dropped_at = None;
+        // The drop point is only for the files just dropped, once they have been looked for.
+        if gracil.gathering == 0 {
+            self.dropped_at = None;
+        }
 
         let mut moving = waits;
         for actor in &mut self.actors {
             let (rect, weight, seen) = actor.goal(room, scene);
-            let (x, y) = rect.centre();
+            // On whole pixels, so arriving is the last thing that moves it.
+            let (x, y) = rect.snapped(0.0, room.scale).centre();
             let goals = [x, y, rect.w, rect.h];
             let springs = [&mut actor.x, &mut actor.y, &mut actor.w, &mut actor.h];
             for (spring, goal) in springs.into_iter().zip(goals) {
@@ -348,8 +365,9 @@ impl Stage {
         let share = scene
             .line
             .unwrap_or(if finished { 1.0 } else { self.share.target() });
-        // Bit by bit it only has to keep up; a leap is worth seeing.
-        if (share - self.share.value()).abs() < 0.02 && !self.share.moves(now, still) {
+        // Bit by bit it only has to keep up; a leap is worth seeing, if the line is seen at all.
+        let small = (share - self.share.value()).abs() < 0.02 && !self.share.moves(now, still);
+        if small || self.line.value() <= 0.0 {
             self.share.put(share);
         } else {
             self.share.send(share, now);
@@ -358,7 +376,7 @@ impl Stage {
         // At the end it comes full circle, and is seen so, before it goes.
         let mut closing = false;
         if finished && scene.line.is_none() && self.line.value() > 0.0 {
-            let whole = self.share.value() >= 0.999;
+            let whole = self.share.value() >= 0.985;
             let since = match self.closed {
                 None if whole => *self.closed.insert(now),
                 since => since.unwrap_or(now),
@@ -368,8 +386,13 @@ impl Stage {
         } else {
             self.closed = None;
         }
-        self.line
-            .send(f32::from(empty || scene.line.is_some() || closing), now);
+        let line = scene.line.is_some() || closing;
+        if self.line.value() <= 0.0 {
+            self.tone = (scene.tone, scene.tone, Spring::light(1.0));
+        }
+        self.line.send(f32::from(line && !empty), now);
+        self.track.send(f32::from(empty || line), now);
+        moving |= self.track.moves(now, still);
         if self.tone.1 != scene.tone {
             self.tone = (self.tone.1, scene.tone, Spring::light(0.0));
         }
@@ -382,6 +405,14 @@ impl Stage {
         moving |= self.empty.moves(now, still);
         moving |= self.lit.moves(now, still);
         moving
+    }
+
+    /// Whether the end is still to be seen coming full circle.
+    fn closes(&self, scene: &Scene) -> bool {
+        scene.moment == Moment::Finished
+            && scene.line.is_none()
+            && self.line.target() > 0.0
+            && self.line.value() > 0.0
     }
 
     /// The file in the middle.
@@ -443,7 +474,7 @@ impl Stage {
     ) -> Vec<AnyElement> {
         let share = header.map_or(0.0, |(_, share)| share);
         let scale = window.scale_factor();
-        let mut pictures = Vec::new();
+        let (mut behind, mut pictures) = (Vec::new(), Vec::new());
 
         let whole = |rect: Rect, width: f32, rests: bool| {
             if rests && (share <= 0.0 || share >= 1.0) {
@@ -470,7 +501,10 @@ impl Stage {
                 } else {
                     // The piles tuck in behind the picture as it goes, and are gone once there.
                     let tucked = stretch(share, 0.0, 0.5);
-                    rect = rect.mixed(middle.unwrap_or(small).scaled(0.6), tucked);
+                    let hidden = middle.unwrap_or(small).scaled(0.6);
+                    let (x, y) = hidden.centre();
+                    let hidden = Rect::around(x, y, rect.w.min(hidden.w), rect.h.min(hidden.h));
+                    rect = rect.mixed(hidden, tucked);
                     seen *= f32::from(tucked < 1.0);
                 }
             }
@@ -478,49 +512,63 @@ impl Stage {
             if seen > 0.0 {
                 let drawn = actor.drawn.value().clamp(0.0, 1.0);
                 let picture = actor.picture.as_ref();
-                let mut put = |seen, picture| {
-                    pictures.push(portrait(
-                        rect, corner, seen, picture, actor.kind, palette, scale,
+                // On its way behind the picture, a pile goes under the line too.
+                let piled = matches!(actor.role, Role::Next(_) | Role::Done(_));
+                let layer = if share > 0.0 && piled {
+                    &mut behind
+                } else {
+                    &mut pictures
+                };
+                let mut put = |seen, picture, sign| {
+                    layer.push(portrait(
+                        rect,
+                        corner,
+                        seen,
+                        picture,
+                        (actor.kind, sign),
+                        palette,
+                        scale,
                     ));
                 };
                 if drawn < 1.0 {
-                    put(seen, None);
+                    // Its sign makes way before the picture is there.
+                    put(seen, None, 1.0 - stretch(drawn, 0.0, 0.35));
                 }
-                put(seen * drawn, picture);
+                put(seen * drawn, picture, 1.0);
             }
         }
 
         // The line is behind the pictures, which come in and go out over it.
-        let mut drawn = Vec::new();
-        let line = self.line.value();
+        let mut drawn = behind;
+        let (line, track_seen) = (self.line.value(), self.track.value());
         let (lit, empty) = (self.lit.value(), self.empty.value());
         if let Some(springs) = &self.frame.springs
-            && line.max(lit) > 0.0
+            && track_seen.max(lit) > 0.0
         {
             let [x, y, w, h] = springs.map(|spring| spring.value());
             let mut frame = Rect::new(x, y, w, h);
-            let mut width = LINE;
+            // Whole pixels wide at rest and on the way there, so it never thickens as it stops.
+            let pixels = |width: f32| (width * scale).round().max(1.0) / scale;
+            let mut width = pixels(LINE);
             let rests = springs.iter().all(Spring::rests) && self.lit.rests();
             if let Some((header, _)) = header {
                 let shape = (frame.w - 2.0 * GAP) / (frame.h - 2.0 * GAP).max(1.0);
                 frame = frame.mixed(header.fitting(shape).grown(4.0), share);
-                width = mix(LINE, 2.0, share);
+                width = mix(width, pixels(2.0), share);
             }
-            width = mix(width, 1.5, empty * (1.0 - lit));
-            if rests {
-                width = (width * scale).round() / scale;
-            }
+            width = mix(width, pixels(1.5), empty * (1.0 - lit));
             let frame = whole(frame.grown(6.0 * lit), width, rests);
             let inner = CORNER.min((frame.w - 2.0 * GAP) * 0.12);
             let corner = mix(inner + GAP, 8.0, share);
-            let track = super::theme::mix(palette.track, palette.edge, empty * 0.55);
+            let firmer = if palette.contrast { 1.0 } else { 0.55 };
+            let track = super::theme::mix(palette.track, palette.edge, empty * firmer);
             let track = super::theme::mix(track, palette.accent, lit.clamp(0.0, 1.0));
             drawn.push(outline(
                 frame,
                 corner,
                 width,
                 1.0,
-                faded(track, line.max(lit)),
+                faded(track, track_seen.max(lit)),
             ));
             let color = |tone| match tone {
                 Tone::Going => palette.accent,
@@ -535,15 +583,25 @@ impl Stage {
                 corner,
                 width,
                 self.share.value(),
-                faded(color, line * (1.0 - empty)),
+                faded(color, line),
             ));
             if empty > 0.0 {
                 let (x, y) = frame.centre();
                 let color = super::theme::mix(palette.soft, palette.accent, lit.clamp(0.0, 1.0));
+                // Not while a file on its way out still covers its place.
+                let clear = self
+                    .actors
+                    .iter()
+                    .filter(|actor| matches!(actor.role, Role::Leaving { .. }))
+                    .map(|actor| {
+                        let away = (actor.rect().centre().0 - x).abs() - actor.w.value() / 2.0;
+                        stretch(away, 24.0, 96.0)
+                    })
+                    .fold(1.0, f32::min);
                 drawn.push(
                     Rect::around(x, y + 4.0 * lit, 32.0, 32.0)
                         .place()
-                        .opacity(empty.clamp(0.0, 1.0))
+                        .opacity(empty.clamp(0.0, 1.0) * clear)
                         .child(icon(Icon::Arrive, 32.0, color))
                         .into_any_element(),
                 );
@@ -580,11 +638,18 @@ impl Stage {
     }
 }
 
-fn cast(scene: &Scene, middle: Option<JobId>, standing: Option<JobId>) -> Vec<(JobId, Role)> {
+/// Who is on the stage and where. At the end the last files stand together, once they `gather`.
+fn cast(
+    scene: &Scene,
+    middle: Option<JobId>,
+    standing: Option<JobId>,
+    gather: bool,
+) -> Vec<(JobId, Role)> {
     if scene.moment == Moment::Empty {
         return Vec::new();
     }
-    if scene.moment == Moment::Finished && scene.done.len() > 1 {
+    let middle = if gather { middle } else { standing.or(middle) };
+    if scene.moment == Moment::Finished && scene.done.len() > 1 && gather {
         let others = scene
             .done
             .iter()
@@ -631,6 +696,11 @@ impl Actor {
             (rect, 1.0, seen)
         };
         match self.role {
+            Role::Behind => {
+                let there = (self.x.value() - x).abs() < room.middle.w * 0.2;
+                let rect = room.middle.fitting(self.shape).scaled(0.4);
+                (rect, 1.0, f32::from(!there))
+            }
             Role::Middle => (room.middle.fitting(self.shape), scene.weight, 1.0),
             Role::Next(place) => pile(-1.0, place),
             Role::Done(place) => pile(1.0, place),
@@ -641,9 +711,17 @@ impl Actor {
                     None => (0.78, 0.56, 0.24),
                 };
                 let size = [large, small, small][place.min(2)];
-                let side = [0.0, 1.0, -1.0][place.min(2)] * room.middle.w * apart;
-                let rect = Rect::around(x + side, y, room.middle.w * size, room.middle.h * size)
-                    .fitting(self.shape);
+                let mut side = [0.0, 1.0, -1.0][place.min(2)] * apart;
+                if scene.done.len() == 2 {
+                    side -= (apart + (small - large) / 2.0) / 2.0;
+                }
+                let rect = Rect::around(
+                    x + side * room.middle.w,
+                    y,
+                    room.middle.w * size,
+                    room.middle.h * size,
+                )
+                .fitting(self.shape);
                 (rect, 1.0, if place < 3 { 1.0 } else { 0.0 })
             }
             Role::Leaving { back } => {
@@ -689,13 +767,18 @@ pub fn portrait(
     corner: f32,
     seen: f32,
     picture: Option<&Picture>,
-    kind: Kind,
+    // The sign of its kind, and how much of it is seen.
+    (kind, sign): (Kind, f32),
     palette: &Palette,
     scale: f32,
 ) -> AnyElement {
     let seen = seen.clamp(0.0, 1.0);
     let place = rect.place().rounded(px(corner));
-    let plain = super::theme::mix(palette.ground, palette.ink, 0.1);
+    let plain = if palette.contrast {
+        palette.ground
+    } else {
+        super::theme::mix(palette.ground, palette.ink, 0.1)
+    };
     let clear = picture.is_some_and(|picture| picture.clear);
     match picture.and_then(|picture| picture.at(rect.w * scale)) {
         Some(image) => place
@@ -724,7 +807,7 @@ pub fn portrait(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(shape, side, palette.soft))
+                .child(icon(shape, side, palette.soft).opacity(sign))
                 .into_any_element()
         }
     }

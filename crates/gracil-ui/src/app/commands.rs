@@ -7,23 +7,31 @@ use super::*;
 impl Gracil {
     /// Asks for files, which join the list with the choice that was set when they were asked for.
     pub fn choose_files(&mut self, cx: &mut Context<Self>) {
-        self.pick(list::choose_files(self.text), cx);
+        self.pick(list::choose_files, cx);
     }
 
     pub fn choose_folders(&mut self, cx: &mut Context<Self>) {
-        self.pick(list::choose_folders(self.text), cx);
+        self.pick(list::choose_folders, cx);
     }
 
-    fn pick(
-        &mut self,
-        picking: impl Future<Output = Vec<PathBuf>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    /// Asks with one of Windows' own windows, which stays in front of the main one until it is
+    /// answered.
+    fn pick<P>(&mut self, picker: fn(&'static Text, Option<&Window>) -> P, cx: &mut Context<Self>)
+    where
+        P: Future<Output = Vec<PathBuf>> + 'static,
+    {
         if self.confirming_exit {
             return;
         }
-        let always = self.settings.always;
+        let (text, always) = (self.text, self.settings.always);
         cx.spawn(async move |this, cx| {
+            let main = Self::main_once_open(&this, cx).await;
+            let picking = main
+                .and_then(|main| {
+                    main.update(cx, |_, window, _| picker(text, Some(window)))
+                        .ok()
+                })
+                .unwrap_or_else(|| picker(text, None));
             let paths = picking.await;
             let _ = this.update(cx, |this, cx| {
                 this.act(cx, |this, cx| this.look_through(paths, None, always, cx));
@@ -53,20 +61,41 @@ impl Gracil {
         }
     }
 
-    /// Shows a file in its folder: the result, once it is in place, or the original.
-    pub fn show_in_folder(&mut self, id: JobId) {
-        let path = match self.outcomes.get(&id) {
-            Some(Outcome::Placed { path, .. }) => Some(path.clone()),
-            _ => self.queue.get(id).map(|job| job.path.clone()),
+    /// Where a file is now: the result, once it is in place, or the original.
+    pub fn where_is(&self, id: JobId) -> Option<&Path> {
+        match self.outcomes.get(&id) {
+            Some(Outcome::Placed { path, .. }) => Some(path),
+            _ => self.queue.get(id).map(|job| job.path.as_path()),
+        }
+    }
+
+    /// What the result put in place is called.
+    pub fn saved_name(&self, id: JobId) -> Option<String> {
+        let Some(Outcome::Placed { path, .. }) = self.outcomes.get(&id) else {
+            return None;
         };
-        let Some(path) = path else { return };
-        self.folder_problem = match gracil_windows::show_in_folder(&path) {
-            Ok(()) => None,
-            Err(error) => {
+        Some(path.file_name()?.to_string_lossy().into_owned())
+    }
+
+    /// Shows a file in its folder. Finding it can take a while where the drive is slow, so it
+    /// happens away from the window.
+    pub fn show_in_folder(&mut self, id: JobId, cx: &mut Context<Self>) {
+        let Some(path) = self.where_is(id).map(Path::to_owned) else {
+            return;
+        };
+        self.folder_problem = None;
+        let showing = cx
+            .background_executor()
+            .spawn(async move { gracil_windows::show_in_folder(&path) });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = showing.await {
                 warn!(%error, "could not show a file in its folder");
-                Some(id)
+                let _ = this.update(cx, |this, cx| {
+                    this.act(cx, |this, _| this.folder_problem = Some(id));
+                });
             }
-        };
+        })
+        .detach();
     }
 
     /// Lets go of the files left unfinished; they stay as they are.

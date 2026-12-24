@@ -137,7 +137,7 @@ pub struct Text {
     tray_waiting: fn(usize, &str) -> String,
     counter: fn(&str, &str) -> String,
     files: fn(usize, &str) -> String,
-    copies_size: fn(&str) -> String,
+    pub copies_size: fn(&str) -> String,
     space_freed: fn(&str) -> String,
     /// The count, and the count written in the user's number format.
     unfinished: fn(usize, &str) -> String,
@@ -232,17 +232,25 @@ impl Text {
         [
             (finished.copies.original > 0)
                 .then(|| (self.copies_size)(&self.size(finished.copies.compressed))),
-            (finished.replacements.original > 0).then(|| {
-                (self.space_freed)(
-                    &self.size(finished.replacements.original - finished.replacements.compressed),
-                )
-            }),
+            self.space_freed(finished),
         ]
         .into_iter()
         .flatten()
     }
 
-    /// The drawer's short form: `−35%`.
+    /// The space freed by replacing originals, if any was.
+    pub fn space_freed(&self, finished: &Finished) -> Option<String> {
+        let replaced = finished.replacements;
+        (replaced.original > 0)
+            .then(|| (self.space_freed)(&self.size(replaced.original - replaced.compressed)))
+    }
+
+    /// What the files taking a turn of the finished list have in common, by how many they are.
+    pub fn turn(&self, turn: usize, count: usize) -> String {
+        [self.failed, self.compressed, self.already][turn](count, &number(count))
+    }
+
+    /// The short form in the list: `−35%`.
     pub fn shrunk(&self, smaller_by: f64) -> String {
         match rounded_percent(smaller_by) {
             0 => "0%".to_owned(),

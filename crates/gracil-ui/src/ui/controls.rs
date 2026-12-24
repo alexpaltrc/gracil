@@ -4,8 +4,9 @@ use std::rc::Rc;
 
 use gpui::{
     AccessibleAction, AnimationExt, AnyElement, App, ClickEvent, Context, ElementId, Entity,
-    IntoElement, KeyBinding, MouseButton, Render, RenderOnce, Role, SharedString, SpringAnimation,
-    SpringConfig, Transformation, Window, accesskit, actions, div, prelude::*, px,
+    IntoElement, KeyBinding, LineCap, LineJoin, MouseButton, PathBuilder, PathStyle, Render,
+    RenderOnce, Role, SharedString, SpringAnimation, SpringConfig, StrokeOptions, Window,
+    accesskit, actions, canvas, div, point, prelude::*, px,
 };
 
 use super::icons::{Icon, icon};
@@ -248,10 +249,11 @@ impl RenderOnce for Button {
                 })
                 .child(self.words.clone().unwrap_or_else(|| self.label.clone()))
                 .when_some(self.unfolds, |words, (_, turned)| {
-                    // Over its own middle, like a page: turned around, its corners would be cut off.
-                    let turn = Transformation::scale(gpui::size(1.0, 1.0 - 2.0 * turned));
-                    let color = ink(&palette, filled, is_touched);
-                    words.child(icon(Icon::Down, 12.0 * scale, color).with_transformation(turn))
+                    words.child(chevron(
+                        12.0 * scale,
+                        turned,
+                        ink(&palette, filled, is_touched),
+                    ))
                 })
                 .into_any_element(),
         };
@@ -285,7 +287,18 @@ impl RenderOnce for Button {
                     .px(px(if filled { 16.0 } else { 12.0 }))
                     .rounded(px(5.0)),
             })
-            .when_some(self.unfolds, |button, (open, _)| button.aria_expanded(open))
+            .when_some(self.unfolds, |button, (open, _)| {
+                // Windows asks for these instead of a click where something unfolds.
+                let (unfold, fold) = (assisted.clone(), assisted.clone());
+                button
+                    .aria_expanded(open)
+                    .on_a11y_action(AccessibleAction::Expand, move |_, window, cx| {
+                        unfold(window, cx);
+                    })
+                    .on_a11y_action(AccessibleAction::Collapse, move |_, window, cx| {
+                        fold(window, cx);
+                    })
+            })
             .when_some(self.within, |button, group| {
                 button
                     .opacity(0.0)
@@ -327,6 +340,48 @@ impl RenderOnce for Button {
                 },
             )
     }
+}
+
+/// The sign of what unfolds, `turned` from pointing down to pointing up: its middle goes from
+/// one side to the other, and the line stays whole on the way.
+fn chevron(side: f32, turned: f32, color: gpui::Rgba) -> AnyElement {
+    let turned = turned.clamp(0.0, 1.0);
+    if turned <= 0.0 {
+        return icon(Icon::Down, side, color).into_any_element();
+    }
+    if turned >= 1.0 {
+        return icon(Icon::Up, side, color).into_any_element();
+    }
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let unit = side / 16.0;
+            let at = |x: f32, y: f32| {
+                point(
+                    bounds.origin.x + px(x * unit),
+                    bounds.origin.y + px(y * unit),
+                )
+            };
+            let (middle, ends) = (10.5 - 5.0 * turned, 6.5 + 3.0 * turned);
+            let width = 1.25 * unit;
+            let mut path =
+                PathBuilder::stroke(px(width)).with_style(PathStyle::Stroke(StrokeOptions {
+                    line_width: width,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..StrokeOptions::default()
+                }));
+            path.move_to(at(4.0, ends));
+            path.line_to(at(8.0, middle));
+            path.line_to(at(12.0, ends));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(side))
+    .flex_none()
+    .into_any_element()
 }
 
 fn ink(palette: &Palette, filled: bool, touched: bool) -> gpui::Rgba {
