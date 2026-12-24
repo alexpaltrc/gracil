@@ -45,7 +45,7 @@ One file per decision, numbered. To change a decision, add a new record that sup
 | [0038](0038-a-ring-without-its-track.md) | The ring has no visible track and no line between pause and stop (superseded by 0096) |
 | [0039](0039-a-clear-done.md) | A clear "done": a green check in the ring, the room saved, and how the list went (changed by 0055 and 0076) (updated by 0085, 0088, 0091 and 0094) (look superseded by 0096) |
 | [0040](0040-several-files-at-once-without-getting-in-the-way.md) | Several files at once: one video, images beside it, the next file got ready, never in the way |
-| [0041](0041-the-window-keeps-up-with-long-work.md) | The window keeps up with long work: Direct3D 12, library errors logged, list counted once per change |
+| [0041](0041-the-window-keeps-up-with-long-work.md) | The window keeps up with long work: Direct3D 12 (how it draws changed by 0095), library errors logged, list counted once per change |
 | [0042](0042-carrying-on-after-closing.md) | Unfinished files are kept, and offered with **Continue** the next time Gracil opens (updated by 0094) |
 | [0043](0043-never-too-hot.md) | Never too hot: fewer images when warm, everything waits when too hot, reading NVIDIA cards and Windows' processor limit |
 | [0044](0044-stop-means-stop.md) | Stop stops the whole list at once and offers it with **Continue**; Exit never waits on a slow drive |

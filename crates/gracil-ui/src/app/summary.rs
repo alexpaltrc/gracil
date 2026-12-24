@@ -651,14 +651,23 @@ impl Gracil {
 
     /// What Gracil is busy with, shown large: the file being
     /// worked on (see [`Self::working`]); otherwise a result waiting for a choice; otherwise the
-    /// next one waiting; otherwise the one just put in place; otherwise the last one done.
+    /// next one waiting; otherwise the one just chosen for; otherwise the last one done.
     pub fn current(&self) -> Option<&Job> {
         let summary = &self.summary;
         self.working()
             .or_else(|| self.job(summary.first_waiting_for_choice))
             .or_else(|| self.job(summary.next_to_compress))
-            .or_else(|| self.job(self.last_placed))
+            .or_else(|| self.job(self.last_chosen))
             .or_else(|| self.job(summary.last_finished))
+    }
+
+    /// `id` is being put where the choice made when it was added says, so it is still on its way.
+    pub fn is_landing(&self, id: JobId) -> bool {
+        self.intents.contains_key(&id)
+            && matches!(
+                self.outcomes.get(&id),
+                Some(Outcome::Ready { placing: true, .. })
+            )
     }
 
     /// Of the files being worked on, the one shown, until it is done: the video being compressed, which takes
@@ -785,7 +794,7 @@ impl Gracil {
     pub fn show_list(&mut self, on: Option<JobId>) {
         self.folder_problem = None;
         self.list_open = true;
-        self.emptying = false;
+        self.emptying = None;
         self.reveal = on.or(self.summary.working);
     }
 

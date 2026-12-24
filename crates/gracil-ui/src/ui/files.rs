@@ -288,6 +288,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
                 Button::quiet(act("replace"), text.replace, press)
                     .words(text.always_choices[0])
                     .small()
+                    .once()
                     .within(group.clone()),
             )
         })
@@ -298,6 +299,7 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
             actions.child(
                 Button::quiet(act("copy"), text.save_copy, press)
                     .small()
+                    .once()
                     .within(group.clone()),
             )
         })
@@ -325,6 +327,8 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
                     28.0,
                     press,
                 )
+                // The next file's is under the pointer by the second press.
+                .once()
                 .within(group.clone()),
             )
         });

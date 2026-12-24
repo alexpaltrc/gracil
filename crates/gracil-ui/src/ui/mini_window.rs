@@ -222,11 +222,23 @@ impl MiniWindow {
                             () if reason_only => 64.0 * theme::icon_scale(cx),
                             () => 40.0,
                         }))
-                        .overflow_hidden()
+                        .flex()
                         .whitespace_nowrap()
-                        .text_ellipsis_middle()
                         .when_some(path, |name, path| name.tooltip(Hint::of(path)))
-                        .child(scene.name.clone()),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .overflow_hidden()
+                                .text_ellipsis_middle()
+                                .child(scene.name.clone()),
+                        )
+                        // Never shortened with the name, whose own ending it takes the place of.
+                        .children(
+                            scene
+                                .becomes
+                                .clone()
+                                .map(|format| div().flex_none().child(format)),
+                        ),
                 )
             })
             .when(
@@ -283,13 +295,18 @@ impl Render for MiniWindow {
         let gracil = &self.gracil;
         let stage = self.stage.draw(None, &palette, window);
         let which = scene.carries();
-        let pulled = self
-            .stage
-            .middle(None)
-            .filter(|_| scene.moment == Moment::Finished)
-            .map(|rect| {
-                files::carried_out(rect.place().id("picture").cursor_grab(), gracil, which)
-            });
+        let over = self.stage.middle(None).and_then(|rect| {
+            let over = rect.place().id("picture");
+            match scene.moment {
+                Moment::Finished => Some(files::carried_out(over.cursor_grab(), gracil, which)),
+                // Pressing it pauses, as in the main window.
+                Moment::Working if paused || state.being_worked_on() > 0 => {
+                    let toggle = tell(gracil, Gracil::toggle_pause);
+                    Some(over.on_click(move |_, window, cx| toggle(window, cx)))
+                }
+                _ => None,
+            }
+        });
 
         let (pause, shape) = if paused {
             (text.resume, Icon::Play)
@@ -373,7 +390,7 @@ impl Render for MiniWindow {
             }))
             .child(controls::progress(&scene))
             .children(stage)
-            .children(pulled)
+            .children(over)
             .child(self.words(&self.said.said(&scene), &palette, cx))
             .child(corner)
             .when(pausing > 0.0, |mini| {

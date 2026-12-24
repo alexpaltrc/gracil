@@ -255,7 +255,7 @@ impl MainWindow {
         ] {
             moving |= spring.moves(now, still);
         }
-        if self.gracil.read(cx).emptying && self.open.value() < 0.3 {
+        if self.gracil.read(cx).emptying.is_some() && self.open.value() < 0.3 {
             let gracil = self.gracil.clone();
             cx.defer(move |cx| {
                 gracil.update(cx, |gracil, cx| gracil.act(cx, Gracil::list_folded));
@@ -294,6 +294,12 @@ impl MainWindow {
             .centre
             .and_then(|id| state.where_is(id))
             .map(|path| path.display().to_string());
+        // Whichever line has the file's name shows where it is.
+        let (path_of_name, path_of_note) = if scene.lists {
+            (None, path)
+        } else {
+            (path, None)
+        };
         let lit = self.held_over;
         let big = if lit && scene.moment == Moment::Empty {
             text.release_to_add.to_owned()
@@ -361,7 +367,9 @@ impl MainWindow {
                                     .w_full()
                                     .overflow_hidden()
                                     .text_ellipsis_middle()
-                                    .when_some(path, |name, path| name.tooltip(Hint::of(path)))
+                                    .when_some(path_of_name, |name, path| {
+                                        name.tooltip(Hint::of(path))
+                                    })
                                     .child(scene.name.clone()),
                             ),
                     )
@@ -369,12 +377,19 @@ impl MainWindow {
             })
             .when(!note.is_empty(), |words| {
                 let is_name = scene.lists && scene.moment == Moment::Working && !scene.above_list;
+                // A result that couldn't be saved says why here.
+                let amiss = scene.moment == Moment::Choosing && scene.tone == Tone::Amiss;
+                let color = match () {
+                    () if lit => palette.accent,
+                    () if amiss => palette.warn,
+                    () => palette.soft,
+                };
                 words.child(line(
                     div()
                         .opacity(fresh)
                         .caption()
                         .steady()
-                        .text_color(if lit { palette.accent } else { palette.soft })
+                        .text_color(color)
                         .when(centred, |note| {
                             note.text_center().max_w(px(360.0 * theme::text_scale(cx)))
                         })
@@ -389,7 +404,18 @@ impl MainWindow {
                                 note.truncate()
                             }
                         })
-                        .child(note),
+                        .child(
+                            div()
+                                .id("note")
+                                .when(is_name, |name| {
+                                    name.w_full().overflow_hidden().text_ellipsis_middle()
+                                })
+                                .when_some(
+                                    path_of_note.filter(|_| is_name && !lit),
+                                    |name, path| name.tooltip(Hint::of(path)),
+                                )
+                                .child(note),
+                        ),
                 ))
             })
     }
@@ -1027,6 +1053,10 @@ impl Render for MainWindow {
                 .top(px(top))
                 .bottom(px(foot))
                 .overflow_hidden()
+                // On its way out it takes no more presses (ADR 0091).
+                .when(self.open.target() < 1.0, |list| {
+                    list.capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                })
                 .child(
                     div()
                         .absolute()

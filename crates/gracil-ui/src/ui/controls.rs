@@ -354,7 +354,8 @@ impl RenderOnce for Button {
                 cx.stop_propagation();
             })
             .on_click(move |click: &ClickEvent, window, cx| {
-                if !once || click.click_count() < 2 {
+                // The second press of each pair, as Windows counts them.
+                if !once || click.click_count() % 2 == 1 {
                     press(window, cx);
                 }
             })

@@ -1,8 +1,8 @@
 # 0041 — The window keeps up with long work
 
-**Status:** Accepted, built (2026-10-04). Item 1 narrowed by ADR 0066: only Direct3D 12 is built
-in, so `WGPU_BACKEND` can no longer pick another way to draw, and no particular graphics card is
-asked for.
+**Status:** Accepted, built (2026-10-04). Item 1 was narrowed by ADR 0066 to Direct3D 12 alone, and
+replaced by [0095](0095-gpui.md) (2026-12-24): Gracil draws with Direct3D 11 through GPUI, and
+`WGPU_BACKEND` no longer applies.
 
 **Context.** After about five hours compressing a list of 15,078 files, Gracil's window stopped
 answering: pause and stop did nothing and **View files** never opened, while the tray marble kept

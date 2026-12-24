@@ -7,15 +7,15 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Size, TestAppContext,
-    TestBackgroundExecutorExt as _, point, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size,
+    TestAppContext, TestBackgroundExecutorExt as _, point, px, size,
 };
 use gracil_core::job::JobEvent;
 
 use gracil_core::queue::JobId;
 
 use super::picture::Pictures;
-use super::scene::{Notice, Scene};
+use super::scene::{Moment as Saying, Notice, Scene};
 use super::theme::{Palette, Theme};
 use super::{MainWindow, MiniWindow, controls, larger_by, mini_size, theme};
 use crate::app::Gracil;
@@ -176,6 +176,30 @@ impl Stand {
             })
             .unwrap();
         self.frame();
+    }
+
+    fn click(&mut self, position: Point<Pixels>, click_count: usize) {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        // What only shows under the pointer comes up first.
+        self.input(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        }));
+        self.frame();
+        self.input(PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+            first_mouse: false,
+        }));
+        self.input(PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count,
+        }));
     }
 
     fn frame(&mut self) {
@@ -403,20 +427,7 @@ fn a_double_click_chooses_for_one_file() {
     stand.settle();
     let position = point(px(160.0), px(354.0));
     let mut click = |click_count| {
-        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        stand.input(PlatformInput::MouseDown(MouseDownEvent {
-            button,
-            position,
-            modifiers,
-            click_count,
-            first_mouse: false,
-        }));
-        stand.input(PlatformInput::MouseUp(MouseUpEvent {
-            button,
-            position,
-            modifiers,
-            click_count,
-        }));
+        stand.click(position, click_count);
         // There is no result to put in place here: whichever was chosen for is taken as saved.
         stand.change(|gracil| {
             for id in &ids {
@@ -440,7 +451,87 @@ fn a_double_click_chooses_for_one_file() {
     };
     assert_eq!(click(1), 1);
     assert_eq!(click(2), 1, "chose for the next one too");
-    assert_eq!(click(1), 2);
+    assert_eq!(click(3), 2, "a third press in a row was not heard");
+}
+
+/// The next row comes up under the pointer: the second press is not for it.
+#[test]
+fn a_double_click_removes_one_file() {
+    let mut stand = Stand::main();
+    stand.add(5);
+    stand.change(|gracil| gracil.list_open = true);
+    stand.settle();
+    let left = |stand: &mut Stand| stand.see(|gracil| gracil.queue.len());
+    // Wherever the first row and its button are.
+    let mut place = None;
+    for y in (130..300).step_by(8) {
+        let at = point(px(406.0), px(y as f32));
+        stand.click(at, 1);
+        if left(&mut stand) == 4 {
+            place = Some(at);
+            break;
+        }
+    }
+    let place = place.expect("no file could be removed");
+    stand.click(place, 2);
+    assert_eq!(left(&mut stand), 4, "removed the next one too");
+    stand.click(place, 1);
+    assert_eq!(left(&mut stand), 3);
+}
+
+/// Files that never started leave with the rest, once the list has folded away.
+#[test]
+fn clear_empties_a_list_that_waits() {
+    let mut stand = Stand::main();
+    stand.add(3);
+    stand.change(|gracil| gracil.list_open = true);
+    stand.settle();
+    stand.click(point(px(388.0), px(109.0)), 1);
+    stand.settle();
+    assert_eq!(stand.see(|gracil| gracil.queue.len()), 0);
+}
+
+/// While the last file is being put in place it stays in the middle, on its way, and the line
+/// closes around it.
+#[test]
+fn the_last_file_lands_before_the_end() {
+    let mut stand = Stand::main();
+    let ids = stand.add(3);
+    for id in &ids[..2] {
+        stand.compress(*id, 0.5);
+        stand.finish(*id, copied());
+        stand.settle();
+    }
+    stand.compress(ids[2], 0.9);
+    stand.settle();
+    let scene = |stand: &mut Stand| stand.see(Scene::of);
+    stand.finish(ids[2], ready());
+    stand.change(|gracil| gracil.lands_for_test(ids[2], Choice::SaveCopy));
+    for _ in 0..40 {
+        stand.frame();
+        let now = scene(&mut stand);
+        assert_eq!(now.moment, Saying::Working);
+        assert_eq!(now.centre, Some(ids[2]));
+        assert_eq!(now.big, "100%");
+        assert_eq!(now.line, Some(1.0));
+    }
+    let weight = scene(&mut stand).weight;
+    stand.change(|gracil| gracil.outcomes.insert(ids[2], copied()));
+    let end = scene(&mut stand);
+    assert_eq!(end.moment, Saying::Finished);
+    assert_eq!(end.centre, Some(ids[2]));
+    assert_eq!(end.weight, weight);
+}
+
+/// Pressing the picture pauses, in the mini-window too.
+#[test]
+fn the_picture_pauses_in_the_mini_window() {
+    let mut stand = Stand::new(true, Palette::new(true, None), 1.0, Some(Choice::SaveCopy));
+    let ids = stand.add(2);
+    stand.compress(ids[0], 0.4);
+    stand.settle();
+    stand.click(point(px(54.0), px(60.0)), 1);
+    assert!(stand.see(|gracil| gracil.paused));
 }
 
 /// What was left unfinished can be carried on with whatever else there is to say.

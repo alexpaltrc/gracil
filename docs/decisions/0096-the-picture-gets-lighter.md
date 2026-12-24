@@ -26,7 +26,7 @@ picture told best what happens to a file. What was built is the picture with the
 
 1. **The picture of the file is the interface.** It stands in the middle, and its own rounded
    outline is the progress of the whole list. The picture shrinks inside that outline as it is
-   compressed, and ends at the size its new weight gives it.
+   compressed; a file on its own ends at the size its new weight gives it.
 2. **Files travel one way: in, lighter, out.** The ones that wait lie on the left, the ones done
    on the right. A picture is always the same object going from place to place; none goes away
    while another like it appears. The middle is never empty while there is work.
@@ -49,4 +49,4 @@ picture told best what happens to a file. What was built is the picture with the
    named what it stood for, picking a file to see it large (its row already says and does
    everything), and the signs in the middle of the ring.
 10. **An answer is for the file it was given to.** The second press of a double click doesn't choose
-    for the file that comes next.
+    for the file that comes next, nor take it off the list.

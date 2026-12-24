@@ -282,6 +282,7 @@ impl Gracil {
         };
         *placing = true;
         *problem = None;
+        self.last_chosen = Some(id);
         let placed = work::place(temp.clone(), source, extension.clone(), *original, choice);
         Self::follow(placed, cx, move |this, placed, cx| {
             this.act(cx, |this, _| this.placed(id, choice, placed));
@@ -304,7 +305,6 @@ impl Gracil {
         match placed {
             Ok(path) => {
                 let sizes = *sizes;
-                self.last_placed = Some(id);
                 *outcome = Outcome::Placed {
                     choice,
                     path,
@@ -357,8 +357,8 @@ impl Gracil {
     /// All Gracil knows of `job`, just taken off the list.
     fn taken(&mut self, job: Job) -> Taken {
         let id = job.id;
-        if self.last_placed == Some(id) {
-            self.last_placed = None;
+        if self.last_chosen == Some(id) {
+            self.last_chosen = None;
         }
         Taken {
             job,
@@ -401,7 +401,7 @@ impl Gracil {
     /// Clear, from the open list: a list that will be empty folds away first, with its files.
     pub fn clear_open(&mut self, cx: &mut Context<Self>) {
         if self.queue.jobs().iter().all(|job| self.can_remove(job)) {
-            self.emptying = true;
+            self.emptying = Some(self.queue.len());
             self.list_open = false;
         } else {
             self.clear(false, cx);
@@ -410,7 +410,7 @@ impl Gracil {
 
     /// The list has folded away. Files added meanwhile keep it.
     pub fn list_folded(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.emptying) && self.left() == 0 {
+        if self.emptying.take() == Some(self.queue.len()) {
             self.clear(false, cx);
         }
     }

@@ -35,6 +35,8 @@ const PILED: f32 = 56.0;
 const PEEKS: f32 = 7.0;
 /// What a file with no picture yet is taken to look like.
 const PLAIN_SHAPE: f32 = 1.2;
+/// Past the edge of any window.
+const FAR: f32 = 16_384.0;
 
 /// A rectangle in the window.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -500,7 +502,7 @@ impl Stage {
     ) -> Vec<AnyElement> {
         let share = header.map_or(0.0, |(_, share)| share);
         let scale = window.scale_factor();
-        let (mut behind, mut pictures) = (Vec::new(), Vec::new());
+        let (mut waiting, mut done, mut pictures) = (Vec::new(), Vec::new(), Vec::new());
 
         let ends = share <= 0.0 || share >= 1.0;
         let middle = self.middle(header);
@@ -511,7 +513,7 @@ impl Stage {
         let mut order: Vec<&Actor> = self.actors.iter().collect();
         order.sort_by_key(|actor| actor.layer);
         for actor in order {
-            let (mut rect, mut seen) = (actor.rect(), actor.seen.value());
+            let (mut rect, seen) = (actor.rect(), actor.seen.value());
             let mut corner = CORNER.min(rect.w * 0.12);
             if let Some((header, _)) = header {
                 let small = header.fitting(actor.shape).scaled(actor.weight.value());
@@ -523,9 +525,10 @@ impl Stage {
                     corner = mix(corner, 4.0, share);
                 } else {
                     // The piles tuck in behind the picture as it goes, and are gone once there.
-                    let tucked = stretch(share, 0.0, 0.5);
-                    // Between the picture and its line they would be seen in pieces.
-                    seen *= 1.0 - stretch(tucked, 0.0, 0.3);
+                    let tucked = stretch(share, 0.0, 0.6);
+                    if tucked >= 1.0 {
+                        continue;
+                    }
                     let hidden = middle.unwrap_or(small).scaled(0.6);
                     let (x, y) = hidden.centre();
                     let hidden = Rect::around(x, y, rect.w.min(hidden.w), rect.h.min(hidden.h));
@@ -549,12 +552,10 @@ impl Stage {
             if seen > 0.0 {
                 let drawn = actor.drawn.value().clamp(0.0, 1.0);
                 let picture = actor.picture.as_ref();
-                // On its way behind the picture, a pile goes under the line too.
-                let piled = matches!(actor.role, Role::Next(_) | Role::Done(_));
-                let layer = if share > 0.0 && piled {
-                    &mut behind
-                } else {
-                    &mut pictures
+                let layer = match actor.role {
+                    Role::Next(_) if share > 0.0 => &mut waiting,
+                    Role::Done(_) if share > 0.0 => &mut done,
+                    _ => &mut pictures,
                 };
                 let mut put = |seen, picture, sign| {
                     layer.push(portrait(
@@ -576,7 +577,19 @@ impl Stage {
         }
 
         // The line is behind the pictures, which come in and go out over it.
-        let mut drawn = behind;
+        let mut drawn = Vec::new();
+        // The piles go in behind the line, not between it and the picture.
+        let (left, right) = match &frame {
+            Some(frame) if self.track.value() > 0.0 => (frame.rect.x, frame.rect.x + frame.rect.w),
+            _ => (FAR, 0.0),
+        };
+        for (pile, from, to) in [(waiting, 0.0, left), (done, right, FAR)] {
+            if !pile.is_empty() && to > from {
+                let room = Rect::new(from, 0.0, to - from, FAR).place();
+                let pile = div().absolute().left(px(-from)).top_0().children(pile);
+                drawn.push(room.overflow_hidden().child(pile).into_any_element());
+            }
+        }
         let (line, track_seen) = (self.line.value(), self.track.value());
         let (lit, empty) = (self.lit.value(), self.empty.value());
         if let Some(Frame {

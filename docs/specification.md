@@ -59,17 +59,15 @@ connection to work. FFmpeg, which Gracil cannot compress without, comes with Gra
 *Added after the original specification.*
 
 When something does not go as expected, Gracil does not open a dialog to explain it. It tells the
-user inside the interface, in a way that feels natural: a small "!" appears beside the file's
-status, and a short, plain explanation is written out under the file shown large (ADR 0060);
-in the list it is behind the "!" on hover, and in the mini-window the "!" opens the main window
-on that file. The user stays in their flow, and the interface keeps its calm, minimal look.
-Dialogs are only for decisions with real consequences, such as exiting while a compression is
-running (§54.1).
+user inside the interface, in a way that feels natural: what happened and a short, plain reason are
+written out where the file is, under its picture, under its name in the list and in the
+mini-window. There is no sign to point at or press to learn why. The user stays in their flow, and
+the interface keeps its calm, minimal look. Dialogs are only for decisions with real consequences,
+such as exiting while a compression is running (§54.1).
 
-Example: when the compressed video is not smaller than the original, it is labelled **Already
-compressed**, a "!" sits beside that, and the line under it says Gracil could not make the file
-smaller than the original, so nothing is saved. Replace and Save copy are not shown, since there
-is nothing to choose (§40.1).
+Example: when the compressed video is not smaller than the original, it is labelled **Size
+unchanged** and nothing is saved. Replace and Save copy are not shown, since there is nothing to
+choose (§40.1).
 
 # 3. Product identity
 
@@ -388,7 +386,7 @@ them in File Explorer. These actions pass paths; do not load contents into memor
 
 Newly dropped files are always ADDED to the current set; they never replace existing files. A new
 drag operation is not a new session. The same applies to pickers and pasted files or folders.
-After **New batch**, Undo is available until it expires or the first new files are added.
+After **New list**, Undo is available until it expires or the first new files are added.
 
 # 29. Duplicate paths
 
@@ -412,7 +410,7 @@ The file being worked on gets all the attention. The rest of the queue stays qui
 - **Files travel one way**: the ones that wait lie on the left, the ones done on the right. The
   middle is never empty while there is work.
 - **One column of words with one large number** under it. While it works: the percentage, the count
-  (**3 of 8**) and the name of the file. When a file or the list is done: how much smaller it came
+  (**3 of 8**) and the name of the file. When a file on its own or the list is done: how much smaller it came
   out, what was saved, the size before and after.
 - **At the end** the outline closes in green, then up to three of the pictures come together. What
   was saved has a green check. When something needs attention, an amber sign says how many and the
@@ -554,7 +552,7 @@ Gracil has just claimed, so it never replaces a file that appeared meanwhile.
 
 If the compressed file is not clearly smaller than the original (at most 80% of it, ADR 0029),
 Gracil neither replaces the original nor saves a copy. Following §2.3, there is no error dialog.
-The file is labelled **Already compressed**, like a file that was already about as small as it
+The file is labelled **Size unchanged**, like a file that was already about as small as it
 gets (ADR 0055), as a plain status. Replace and Save copy are not
 shown for it, since there is nothing to choose. The original is never touched.
 
@@ -733,7 +731,7 @@ bottom-right, on whichever monitor holds it.
 
 A finished result can be decided in the mini-window itself, with the same **Replace** and **Save
 copy** choices (§37.1), so opening the main window is never required. It shows the running file
-first; results that wait meanwhile are counted, then offered one at a time.
+first; results that wait meanwhile are offered one at a time once the work is done.
 
 It pauses and resumes but has no stop; stopping is in the
 main window. When the tray icon turned to the warning color while no window was open, the
@@ -976,7 +974,7 @@ What Gracil reads, and what it writes (videos: §77.2):
 | JPEG (`.jpg`, `.jpeg`, `.jpe`, `.jfif`) | JPEG, same name |
 | PNG (`.png`) | PNG, same name |
 | HEIC, HEIF, AVIF, WebP, TIFF (`.tif`, `.tiff`), BMP | JPEG (`.jpg`), or PNG with transparency |
-| GIF, animated PNG or WebP, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed: the quiet "!" |
+| GIF, animated PNG or WebP, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed; the file says why |
 
 Every JPEG is encoded by jpegli; libjpeg-turbo, built into jpegli, only reads JPEG. Images are
 read inside Gracil and by a hidden FFmpeg; no window ever opens.

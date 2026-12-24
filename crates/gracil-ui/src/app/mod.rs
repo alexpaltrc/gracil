@@ -60,8 +60,8 @@ pub struct Gracil {
     pub text: &'static Text,
     /// The main window shows the whole list.
     pub list_open: bool,
-    /// The whole list is to be cleared once it has folded away.
-    pub emptying: bool,
+    /// The whole list, of this many files, is to be cleared once it has folded away.
+    pub emptying: Option<usize>,
     /// The file the list is to bring into view next.
     pub reveal: Option<JobId>,
     /// What the last Clear took off the list, while Undo can still put it back.
@@ -73,7 +73,7 @@ pub struct Gracil {
     /// The file whose result couldn't be shown in its folder.
     pub folder_problem: Option<JobId>,
     /// The last file put in place, so the window stays on it once nothing else needs a choice.
-    last_placed: Option<JobId>,
+    last_chosen: Option<JobId>,
     /// Files with work in flight, getting ready or compressing, and how to pause or stop each.
     running: HashMap<JobId, JobControl>,
     /// Files got ready and waiting their turn to compress (ADR 0040).
@@ -186,6 +186,16 @@ impl Gracil {
         }
     }
 
+    /// Starts putting `id` where the choice made when it was added says, with nothing to put.
+    #[cfg(test)]
+    pub fn lands_for_test(&mut self, id: JobId, choice: Choice) {
+        self.intents.insert(id, choice);
+        if let Some(Outcome::Ready { placing, .. }) = self.outcomes.get_mut(&id) {
+            *placing = true;
+            self.last_chosen = Some(id);
+        }
+    }
+
     /// Starts without a window: the first request (from the command line) decides whether one
     /// is needed (spec §62).
     pub fn start(text: &'static Text, cx: &mut Context<Self>) -> Self {
@@ -241,13 +251,13 @@ impl Gracil {
             engine: EngineState::Starting,
             text,
             list_open: false,
-            emptying: false,
+            emptying: None,
             reveal: None,
             cleared: None,
             cleared_for_new_batch: false,
             clears: 0,
             folder_problem: None,
-            last_placed: None,
+            last_chosen: None,
             running: HashMap::new(),
             prepared: HashMap::new(),
             video_started: None,

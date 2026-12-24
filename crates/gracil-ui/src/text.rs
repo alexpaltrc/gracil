@@ -579,8 +579,8 @@ static SPANISH: Text = Text {
     hide_files: "Ocultar archivos",
     to_save: "Por guardar",
     drag_out: |pictures| match pictures {
-        0 | 1 => "Arrastra la foto para compartirla",
-        _ => "Arrastra las fotos para compartirlas",
+        0 | 1 => "Arrastra el archivo para compartirlo",
+        _ => "Arrastra los archivos para compartirlos",
     },
     explorer_integration: "Integración con el Explorador",
     close_default: "Cerrar",

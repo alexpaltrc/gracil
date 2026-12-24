@@ -59,8 +59,8 @@ theme it is a plain color.
 
 What moves tells you what is happening to your files. They travel one way: they wait on the left,
 the one being worked on is large in the middle and gets lighter as it goes, and the finished ones
-rest on the right. When a file ends well, the line around it closes in green before it leaves; at
-the end of a list, the last pictures come together. Opening the list sends the picture to the
+rest on the right. When the work ends well, the line closes in green, and the last pictures come
+together. Opening the list sends the picture to the
 corner, and closing it brings it back. You never have to wait for any of it: press again halfway
 and it turns around from where it is.
 
@@ -97,8 +97,9 @@ pictures) below.
   picture. The line around it fills clockwise from the top as the work advances. With more than
   one file, the line and the large percentage stand for the whole list (see "The line for the
   whole list" below).
-- When a file is done, the line closes in green, and the words say how much smaller it came out,
-  for example **−35%**, with its size before and after.
+- When the work is done, the line closes in green, and the words say how much smaller it came out,
+  for example **−35%**, with the size before and after. With more than one file, that is for the
+  whole list, and each file's own is on its row.
 - To pause, press the button at the bottom, click the picture or press **Space**. The same button,
   now **play** (▶), resumes the work. **Stop all** (■) is at the bottom left of the main window.
   Pause acts on all files together; while
@@ -135,8 +136,9 @@ pictures) below.
   after. If a file needs attention, an amber sign says how many, and **Review files** opens the
   list on them. Other endings are said in words: **Sizes stayed the same**, **Nothing was
   compressed** or **List stopped**. The list then has three groups: the files that need attention,
-  those saved and those unchanged. After fixing a problem, use **Retry** on its row, or
-  **Retry 3** above the list to run every file the button counts. A reattempt keeps each file's
+  those saved and those unchanged. After fixing a problem, use **Retry 3** above
+  the list, which runs every file it counts; a file on its own has **Retry** under its picture. A
+  reattempt keeps each file's
   original saving choice. A moved file or a file that needs a different format has its own
   instructions.
 - With the list done, **Show in folder** opens File Explorer with the last saved file selected, and
@@ -221,8 +223,8 @@ Good to know: because the name changes, other apps that remembered the old file 
 video editing project, or a playlist) won't find it under its old name. If that matters for a
 video, choose **Save copy** instead; your original stays exactly where it was.
 
-When something goes wrong, there's no message box. What happened and what to do is written in amber
-under the file, for example **Another program is using this file. Close it, then choose again**.
+When something goes wrong, there's no message box. What happened and what to do is written under
+the file, for example **Another program is using this file. Close it, then choose again**.
 
 ## FFmpeg, the engine underneath
 
@@ -388,8 +390,8 @@ It may look a little less sharp than the first time. Looking exactly like the or
 promise of a video's first compression; after that, you decide by compressing it again.
 
 Gracil still only goes ahead when the result will be clearly smaller. If not even compressing
-harder would manage that, the video stays as it is, and it shows **Size unchanged** and
-says it is already compressed about as much as it can be.
+harder would manage that, the video stays as it is and shows **Size unchanged**: it is already
+compressed about as much as it can be.
 
 Checking this takes a little longer than usual for these videos, up to about half a minute for a
 long Full HD video. A video that can't get any smaller is usually recognized much sooner: when
@@ -544,7 +546,8 @@ Gracil never writes over your video while it works.
   temporary file it makes and only ever removes those, never a file just because its name looks
   similar. Files on a drive that isn't connected are tidied once it is.
 - If the compressed file isn't smaller than the original, Gracil doesn't keep it. It shows
-  **Size unchanged**, with no buttons, since there is nothing to choose, and says why.
+  **Size unchanged**, without **Save copy** or **Replace original**, since there is nothing to
+  choose. When it is the only file, the words under it say why.
 - If you (or another program) change a file while Gracil compresses it, Gracil notices before
   putting anything in its place. It leaves your file as it is now, lets the compressed version go,
   and says so. Add the file again to compress the new version.
@@ -596,8 +599,8 @@ What happens next follows the **New files** choice at the bottom right of Gracil
 
 - On **Replace** or **Save copy**: the files are compressed without opening the big window, and
   each one is put where the choice says.
-- On **Ask**, in the middle: Gracil's window opens and asks you after each file, just as when
-  you drop files on it.
+- On **Ask**, in the middle: Gracil's window opens and asks you about each file once all are
+  compressed (or sooner, from the list), just as when you drop files on it.
 
 So the words in File Explorer never change; changing **New files** is all it takes.
 
@@ -682,9 +685,9 @@ Explorer**; then **Exit**.
 Click the marble and a small window, the mini-window, opens at once, right next to it, wherever
 your taskbar is. It
 shows the file being compressed and how far along it is; use its button, or click the picture, to
-pause or carry on (stopping is only in the big window, where it is clear what stops). When a file
-is done, it shows how much smaller it became with **Save copy** and **Replace**, so you can choose
-right there without opening the big window (unless **New files** already chose for you). Several
+pause or carry on (stopping is only in the big window, where it is clear what stops). When the work
+is done, it shows how much smaller each file became with **Save copy** and **Replace**, so you can
+choose right there without opening the big window (unless **New files** already chose for you). Several
 results are shown one after another. At the end it shows how the list went and the sizes before and
 after. You can drop more files or folders on it. It
 closes when you switch to another window, and compression carries on. You can also close it

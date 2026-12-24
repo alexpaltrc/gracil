@@ -69,6 +69,8 @@ pub struct Scene {
     pub is_number: bool,
     /// The file it is about, or how the whole list goes: `3 of 8`.
     pub name: String,
+    /// The new format the file takes, where it is said beside its name.
+    pub becomes: Option<String>,
     /// The name is the list's, and opens it.
     pub lists: bool,
     /// The list is open under it.
@@ -117,7 +119,7 @@ impl Scene {
                 ..Self::about(gracil, gracil.current())
             };
         }
-        if gracil.emptying {
+        if gracil.emptying.is_some() {
             return Self::about(gracil, None);
         }
         let scene = Self::about(gracil, gracil.current());
@@ -177,7 +179,7 @@ impl Scene {
         if self.moment == Moment::Choosing
             && let Some(format) = self.centre.and_then(|id| new_format(gracil, id))
         {
-            self.name = format!("{} → {format}", self.name);
+            self.becomes = Some(format!(" → {format}"));
         }
         self
     }
@@ -195,6 +197,7 @@ impl Scene {
             big: String::new(),
             is_number: false,
             name: job.map(Job::file_name).unwrap_or_default(),
+            becomes: None,
             lists: false,
             above_list: false,
             note: String::new(),
@@ -206,7 +209,9 @@ impl Scene {
         if let Some(finished) = gracil.finished() {
             return Self::finished(gracil, job, &finished, base);
         }
-        if gracil.left() > 0 || gracil.gathering > 0 {
+        // The last of a list is still on its way until it is where it goes.
+        let landing = gracil.queue.len() > 1 && gracil.is_landing(job.id);
+        if gracil.left() > 0 || gracil.gathering > 0 || landing {
             return Self::working(gracil, job, base);
         }
         let outcome = gracil.outcomes.get(&job.id);
@@ -471,6 +476,7 @@ impl Scene {
             big: status.label,
             is_number: false,
             name: job.file_name(),
+            becomes: None,
             lists: false,
             above_list: false,
             note: status.reason.unwrap_or_default().to_owned(),
@@ -506,10 +512,10 @@ impl Scene {
 
     /// Everything in one sentence, for screen readers.
     pub fn sentence(&self) -> String {
-        [&self.big, &self.name, &self.note]
+        let name = self.name.clone() + self.becomes.as_deref().unwrap_or_default();
+        [self.big.as_str(), &name, &self.note]
             .into_iter()
             .filter(|words| !words.is_empty())
-            .map(String::as_str)
             .collect::<Vec<_>>()
             .join(". ")
     }
