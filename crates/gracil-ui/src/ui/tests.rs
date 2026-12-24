@@ -147,6 +147,7 @@ impl Stand {
                 gracil.queue.apply(id, event).unwrap();
             }
             gracil.queue.set_fraction(id, Some(fraction));
+            gracil.runs_for_test(id, true);
         });
     }
 
@@ -161,6 +162,7 @@ impl Stand {
             };
             gracil.queue.apply(id, end).unwrap();
             gracil.outcomes.insert(id, outcome);
+            gracil.runs_for_test(id, false);
         });
     }
 
@@ -255,7 +257,7 @@ fn nothing_is_drawn_at_rest() {
         assert_eq!(stand.draws(), before, "drew while {when}");
     };
     still(&mut stand, "empty");
-    let ids = stand.add(3);
+    let ids = stand.add(8);
     stand.compress(ids[0], 0.4);
     still(&mut stand, "compressing with no news");
     stand.change(|gracil| gracil.show_list(None));

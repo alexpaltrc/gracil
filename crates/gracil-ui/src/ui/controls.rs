@@ -70,6 +70,15 @@ enum Face {
     Round,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Size {
+    Full,
+    /// In a line of small words.
+    Small,
+    /// One of the lines the window says.
+    Line,
+}
+
 /// Something to press: with the pointer, with Enter or Space, or from a screen reader.
 #[derive(IntoElement)]
 pub struct Button {
@@ -82,7 +91,9 @@ pub struct Button {
     /// The words on it, when they are fewer than what it does.
     words: Option<SharedString>,
     hint: Option<SharedString>,
-    small: bool,
+    size: Size,
+    /// An amber mark before its words: something needs a look.
+    marked: bool,
     filled: bool,
     /// It opens something, whether that is open, and how far its arrow has turned over.
     unfolds: Option<(bool, f32)>,
@@ -106,7 +117,8 @@ impl Button {
             side: 32.0,
             words: None,
             hint: None,
-            small: false,
+            size: Size::Full,
+            marked: false,
             filled: face == Face::Main,
             unfolds: None,
             within: None,
@@ -168,7 +180,18 @@ impl Button {
 
     /// In a line of small words.
     pub fn small(mut self) -> Self {
-        self.small = true;
+        self.size = Size::Small;
+        self
+    }
+
+    /// As one of the lines the window says.
+    pub fn line(mut self) -> Self {
+        self.size = Size::Line;
+        self
+    }
+
+    pub fn marked(mut self) -> Self {
+        self.marked = true;
         self
     }
 
@@ -197,7 +220,10 @@ impl RenderOnce for Button {
         } else {
             palette.ink
         };
-        let height = if self.small { 24.0 } else { self.side };
+        let height = match self.size {
+            Size::Full => self.side,
+            _ => 24.0,
+        };
         let scale = theme::text_scale(cx);
         let larger = theme::icon_scale(cx);
         let side = self.side * larger;
@@ -213,12 +239,19 @@ impl RenderOnce for Button {
                 .items_center()
                 .gap(px(4.0))
                 .whitespace_nowrap()
+                .when(self.marked, |words| {
+                    words.gap(px(6.0 * scale)).child(icon(
+                        Icon::Warning,
+                        14.0 * scale,
+                        palette.warn,
+                    ))
+                })
                 .child(self.words.clone().unwrap_or_else(|| self.label.clone()))
                 .when_some(self.unfolds, |words, (_, turned)| {
                     // Over its own middle, like a page: turned around, its corners would be cut off.
                     let turn = Transformation::scale(gpui::size(1.0, 1.0 - 2.0 * turned));
                     let color = ink(&palette, filled, is_touched);
-                    words.child(icon(Icon::Down, 12.0 * larger, color).with_transformation(turn))
+                    words.child(icon(Icon::Down, 12.0 * scale, color).with_transformation(turn))
                 })
                 .into_any_element(),
         };
@@ -237,10 +270,14 @@ impl RenderOnce for Button {
             .text_color(ink(&palette, filled, is_touched))
             .map(|button| match self.face {
                 Face::Round => button.size(px(side)).rounded(px(side / 2.0)),
-                _ if self.small => button
-                    .caption()
+                _ if self.size != Size::Full => button
+                    .map(|button| match self.size {
+                        Size::Line => button.body(),
+                        _ => button.caption(),
+                    })
+                    .steady()
                     .h(px(height * scale))
-                    .px(px(6.0))
+                    .px(px(if filled { 10.0 } else { 6.0 }))
                     .rounded(px(4.0)),
                 _ => button
                     .body()

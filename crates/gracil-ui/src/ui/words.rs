@@ -30,7 +30,8 @@ impl Words {
         let before = self.said.as_ref().map(Scene::subject);
         match before.filter(|before| *before != next) {
             Some(before) => {
-                self.number_too = (before.0, before.2) != (next.0, next.2);
+                self.number_too =
+                    (before.moment, before.is_number) != (next.moment, next.is_number);
                 self.seen.send(0.0, now);
                 self.seen.moves(now, still);
                 if self.seen.value() <= GONE {
@@ -46,6 +47,9 @@ impl Words {
             && !self.number_too
         {
             said.big.clone_from(&scene.big);
+            if said.lists && scene.lists {
+                said.name.clone_from(&scene.name);
+            }
         }
         self.seen.moves(now, still)
     }
@@ -60,7 +64,7 @@ impl Words {
         self.seen.value().clamp(0.0, 1.0)
     }
 
-    /// The same for the number, which stays when only the file changes.
+    /// The same for the number, and how the list goes, which stay when only the file changes.
     pub fn number_seen(&self) -> f32 {
         if self.number_too { self.seen() } else { 1.0 }
     }

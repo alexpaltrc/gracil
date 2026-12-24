@@ -28,6 +28,11 @@ const LINE: f32 = 3.0;
 const CORNER: f32 = 8.0;
 /// How long a file stays in the middle at the least, so a run of quick images can be followed.
 const STAYS_FOR: Duration = Duration::from_millis(600);
+/// How long the line is seen closed, once everything is done.
+const CLOSED_FOR: Duration = Duration::from_millis(260);
+/// How large a file on a pile is drawn, and how far each one peeks out behind the one before.
+const PILED: f32 = 56.0;
+const PEEKS: f32 = 7.0;
 /// What a file with no picture yet is taken to look like.
 const PLAIN_SHAPE: f32 = 1.2;
 
@@ -81,6 +86,15 @@ impl Rect {
             mix(self.w, to.w, share),
             mix(self.h, to.h, share),
         )
+    }
+
+    /// With its edges on whole physical pixels, `scale` to each logical one, for a line `width`
+    /// wide drawn over them or for nothing but what fills it.
+    pub fn snapped(self, width: f32, scale: f32) -> Self {
+        let edge = |at: f32, side: f32| ((at + side * width / 2.0) * scale).round() / scale;
+        let (left, top) = (edge(self.x, -1.0), edge(self.y, -1.0));
+        let (right, bottom) = (edge(self.x + self.w, 1.0), edge(self.y + self.h, 1.0));
+        Self::new(left, top, right - left, bottom - top).grown(-width / 2.0)
     }
 
     pub fn place(self) -> Div {
@@ -159,6 +173,8 @@ pub struct Stage {
     /// How far the line has gone, and whether it can be seen.
     share: Spring,
     line: Spring,
+    /// When it came full circle at the end.
+    closed: Option<Instant>,
     /// What color it has, and the one it had, as it turns from one into the other.
     tone: (Tone, Tone, Spring),
     /// How much of the empty place is seen: its icon and its firmer edge.
@@ -179,6 +195,7 @@ impl Stage {
             frame: Shape::default(),
             share: Spring::share(0.0),
             line: Spring::light(1.0),
+            closed: None,
             tone: (Tone::Going, Tone::Going, Spring::light(1.0)),
             empty: Spring::light(1.0),
             lit: Spring::share(0.0),
@@ -248,8 +265,17 @@ impl Stage {
             };
             let picture = picture::picture(job, true, cx);
             let index = self.actors.iter().position(|actor| actor.id == id);
+            let is_new = index.is_none();
+            if is_new && matches!(role, Role::Next(3..) | Role::Done(3..)) {
+                continue;
+            }
             let index = index.unwrap_or_else(|| {
                 let start = self.entrance(role, room);
+                let mut seen = Spring::light(0.0);
+                if matches!(role, Role::Middle | Role::Next(_)) {
+                    // Whole from the first moment: it comes from the edge or from the pointer.
+                    seen.put(1.0);
+                }
                 self.actors.push(Actor {
                     id,
                     kind: job.kind,
@@ -262,7 +288,7 @@ impl Stage {
                     w: Spring::place(start.2),
                     h: Spring::place(start.2 / PLAIN_SHAPE),
                     weight: Spring::share(1.0),
-                    seen: Spring::light(0.0),
+                    seen,
                     drawn: Spring::light(1.0),
                 });
                 self.actors.len() - 1
@@ -272,7 +298,7 @@ impl Stage {
             actor.layer = role.layer();
             if let Some(picture) = picture {
                 actor.shape = picture.shape.clamp(0.4, 2.6);
-                if actor.picture.replace(picture).is_none() && actor.seen.value() > 0.0 {
+                if actor.picture.replace(picture).is_none() && !is_new {
                     actor.drawn.put(0.0);
                 }
             }
@@ -329,8 +355,19 @@ impl Stage {
             self.share.send(share, now);
         }
         let empty = scene.moment == Moment::Empty;
-        // At the end it comes full circle before it goes.
-        let closing = finished && self.line.value() > 0.0 && self.share.value() < 0.97;
+        // At the end it comes full circle, and is seen so, before it goes.
+        let mut closing = false;
+        if finished && scene.line.is_none() && self.line.value() > 0.0 {
+            let whole = self.share.value() >= 0.999;
+            let since = match self.closed {
+                None if whole => *self.closed.insert(now),
+                since => since.unwrap_or(now),
+            };
+            closing = !still && now.saturating_duration_since(since) < CLOSED_FOR;
+            moving |= closing;
+        } else {
+            self.closed = None;
+        }
         self.line
             .send(f32::from(empty || scene.line.is_some() || closing), now);
         if self.tone.1 != scene.tone {
@@ -368,11 +405,10 @@ impl Stage {
         wanted
     }
 
-    /// Where a file new to the stage starts: where it was let go, or off to the side it comes
-    /// from.
+    /// Where a file new to the stage starts: where it was let go, or past the edge it comes from.
     fn entrance(&self, role: Role, room: Room) -> (f32, f32, f32) {
         if let Some((x, y)) = self.dropped_at {
-            return (x, y, 72.0);
+            return (x, y, PILED);
         }
         let (x, y) = room.middle.centre();
         let aside = room.aside.unwrap_or(room.middle.w * 0.6);
@@ -380,7 +416,7 @@ impl Stage {
             // From behind the one in the middle, where there are no piles.
             Role::Together(_) if room.aside.is_none() => (x, y, room.middle.w * 0.5),
             Role::Done(_) | Role::Together(_) | Role::Leaving { .. } => (x + aside, y, 40.0),
-            _ => (x - aside - 24.0, y, 40.0),
+            _ => (-PILED, y, PILED),
         }
     }
 
@@ -409,6 +445,15 @@ impl Stage {
         let scale = window.scale_factor();
         let mut pictures = Vec::new();
 
+        let whole = |rect: Rect, width: f32, rests: bool| {
+            if rests && (share <= 0.0 || share >= 1.0) {
+                rect.snapped(width, scale)
+            } else {
+                rect
+            }
+        };
+        let middle = self.middle(header);
+
         let mut order: Vec<&Actor> = self.actors.iter().collect();
         order.sort_by_key(|actor| actor.layer);
         for actor in order {
@@ -423,11 +468,13 @@ impl Stage {
                     rect = rect.mixed(small, share);
                     corner = mix(corner, 4.0, share);
                 } else {
-                    // The piles tuck in behind the picture as it goes.
-                    rect = rect.mixed(small.scaled(0.6), share);
-                    seen *= 1.0 - stretch(share, 0.0, 0.45);
+                    // The piles tuck in behind the picture as it goes, and are gone once there.
+                    let tucked = stretch(share, 0.0, 0.5);
+                    rect = rect.mixed(middle.unwrap_or(small).scaled(0.6), tucked);
+                    seen *= f32::from(tucked < 1.0);
                 }
             }
+            let rect = whole(rect, 0.0, actor.rests());
             if seen > 0.0 {
                 let drawn = actor.drawn.value().clamp(0.0, 1.0);
                 let picture = actor.picture.as_ref();
@@ -453,12 +500,17 @@ impl Stage {
             let [x, y, w, h] = springs.map(|spring| spring.value());
             let mut frame = Rect::new(x, y, w, h);
             let mut width = LINE;
+            let rests = springs.iter().all(Spring::rests) && self.lit.rests();
             if let Some((header, _)) = header {
                 let shape = (frame.w - 2.0 * GAP) / (frame.h - 2.0 * GAP).max(1.0);
                 frame = frame.mixed(header.fitting(shape).grown(4.0), share);
                 width = mix(LINE, 2.0, share);
             }
-            let frame = frame.grown(6.0 * lit);
+            width = mix(width, 1.5, empty * (1.0 - lit));
+            if rests {
+                width = (width * scale).round() / scale;
+            }
+            let frame = whole(frame.grown(6.0 * lit), width, rests);
             let inner = CORNER.min((frame.w - 2.0 * GAP) * 0.12);
             let corner = mix(inner + GAP, 8.0, share);
             let track = super::theme::mix(palette.track, palette.edge, empty * 0.55);
@@ -466,7 +518,7 @@ impl Stage {
             drawn.push(outline(
                 frame,
                 corner,
-                mix(width, 1.5, empty * (1.0 - lit)),
+                width,
                 1.0,
                 faded(track, line.max(lit)),
             ));
@@ -572,9 +624,9 @@ impl Actor {
             };
             // Each one further back is smaller and peeks out on the far side.
             let back = place.min(3) as f32;
-            let size = 52.0 * (1.0 - 0.14 * back);
-            let rect =
-                Rect::around(x + side * (aside + 9.0 * back), y, size, size).fitting(self.shape);
+            let size = PILED * (1.0 - 0.14 * back);
+            let mut rect = Rect::around(x + side * aside, y, size, size).fitting(self.shape);
+            rect.x += side * ((PILED - rect.w) / 2.0 + PEEKS * back);
             let seen = f32::from(place < 3);
             (rect, 1.0, seen)
         };
@@ -612,6 +664,12 @@ impl Actor {
                 )
             }
         }
+    }
+
+    fn rests(&self) -> bool {
+        [&self.x, &self.y, &self.w, &self.h, &self.weight]
+            .into_iter()
+            .all(Spring::rests)
     }
 
     fn rect(&self) -> Rect {
@@ -672,7 +730,7 @@ pub fn portrait(
     }
 }
 
-/// The edge of a rounded rectangle, from the middle of its top round to the right, as far as
+/// The edge of a rounded rectangle, from the start of its top round to the right, as far as
 /// `share` of the way.
 pub fn outline(rect: Rect, corner: f32, width: f32, share: f32, color: Hsla) -> AnyElement {
     canvas(
@@ -699,14 +757,13 @@ pub fn outline(rect: Rect, corner: f32, width: f32, share: f32, color: Hsla) -> 
                     line_join: LineJoin::Round,
                     ..StrokeOptions::default()
                 }));
-            path.move_to(at(rect.w / 2.0, 0.0));
+            path.move_to(at(corner, 0.0));
             // Each side, then the corner after it, for as long as there is line left.
             let sides = [
-                ((rect.w / 2.0, 0.0), (1.0, 0.0), across / 2.0),
+                ((corner, 0.0), (1.0, 0.0), across),
                 ((rect.w, corner), (0.0, 1.0), down),
                 ((rect.w - corner, rect.h), (-1.0, 0.0), across),
                 ((0.0, rect.h - corner), (0.0, -1.0), down),
-                ((corner, 0.0), (1.0, 0.0), across / 2.0),
             ];
             let corners = [
                 ((rect.w - corner, corner), -FRAC_PI_2),

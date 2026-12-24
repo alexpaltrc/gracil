@@ -42,6 +42,7 @@ pub struct MiniWindow {
     stage: Stage,
     said: Words,
     controls: Spring,
+    pausing: Spring,
     pointed: bool,
     held_over: bool,
     _subscriptions: Vec<Subscription>,
@@ -66,6 +67,7 @@ impl MiniWindow {
             stage: Stage::new(),
             said: Words::new(),
             controls: Spring::light(0.0),
+            pausing: Spring::light(0.0),
             pointed: false,
             held_over: false,
             _subscriptions: subscriptions,
@@ -106,6 +108,9 @@ impl MiniWindow {
         let still = cx.reduce_motion();
         let wanted = self.pointed || window.last_input_was_keyboard();
         self.controls.send(f32::from(wanted), now);
+        let state = self.gracil.read(cx);
+        let can_pause = state.paused || state.being_worked_on() > 0;
+        self.pausing.send(f32::from(can_pause), now);
         let lit = self.held_over;
         let room = room(theme::text_scale(cx));
         let mut moving = self.gracil.clone().update(cx, |gracil, cx| {
@@ -113,6 +118,7 @@ impl MiniWindow {
         });
         moving |= self.said.follow(scene, now, still);
         moving |= self.controls.moves(now, still);
+        moving |= self.pausing.moves(now, still);
         if moving {
             window.request_animation_frame();
         }
@@ -132,9 +138,9 @@ impl MiniWindow {
         Some(
             div()
                 .pt(px(4.0))
-                .ml(px(-8.0))
                 .flex()
-                .child(Button::quiet("copy", text.save_copy, choose(Choice::SaveCopy)).small())
+                .gap(px(4.0))
+                .child(Button::main("copy", text.save_copy, choose(Choice::SaveCopy)).small())
                 .when(can_replace, |choices| {
                     choices.child(
                         Button::quiet("replace", text.replace, choose(Choice::Replace))
@@ -203,7 +209,16 @@ impl MiniWindow {
                         .steady()
                         .pr(px(36.0 * theme::icon_scale(cx)))
                         .text_color(palette.soft)
-                        .line_clamp(2)
+                        .map(|note| {
+                            // A file's name keeps both its ends; a reason keeps its start.
+                            if scene.lists && scene.moment == Moment::Working {
+                                note.overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_middle()
+                            } else {
+                                note.line_clamp(2)
+                            }
+                        })
                         .child(scene.note.clone()),
                 ),
             })
@@ -218,7 +233,7 @@ impl Render for MiniWindow {
         let state = self.gracil.read(cx);
         let text = state.text;
         let paused = state.paused;
-        let can_pause = paused || state.being_worked_on() > 0;
+        let pausing = self.pausing.value().clamp(0.0, 1.0);
         let seen = self.controls.value().clamp(0.0, 1.0);
         let gracil = &self.gracil;
         let stage = self.stage.draw(None, &palette, window);
@@ -316,19 +331,24 @@ impl Render for MiniWindow {
             .children(pulled)
             .child(self.words(&self.said.said(&scene), &palette, cx))
             .child(corner)
-            .when(can_pause, |mini| {
+            .when(pausing > 0.0, |mini| {
                 mini.child(
-                    div().absolute().right(px(8.0)).bottom(px(10.0)).child(
-                        Button::round(
-                            "pause",
-                            pause,
-                            shape,
-                            32.0,
-                            tell(gracil, Gracil::toggle_pause),
-                        )
-                        .hint("")
-                        .filled(paused),
-                    ),
+                    div()
+                        .absolute()
+                        .right(px(8.0))
+                        .bottom(px(10.0))
+                        .opacity(pausing)
+                        .child(
+                            Button::round(
+                                "pause",
+                                pause,
+                                shape,
+                                32.0,
+                                tell(gracil, Gracil::toggle_pause),
+                            )
+                            .hint("")
+                            .filled(paused),
+                        ),
                 )
             })
             .child(controls::spoken(scene.news()))

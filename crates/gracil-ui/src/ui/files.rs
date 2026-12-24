@@ -9,7 +9,7 @@ use gracil_core::job::JobState;
 use gracil_core::queue::{Job, JobId};
 
 use super::controls::{Button, Hint, tell};
-use super::icons::{Icon, icon};
+use super::icons::Icon;
 use super::picture;
 use super::scene;
 use super::stage::{Rect, outline, portrait};
@@ -263,6 +263,11 @@ fn row(index: usize, gracil: &Entity<Gracil>, window: &mut Window, cx: &mut App)
     let words = div()
         .flex_1()
         .min_w_0()
+        // Beside its picture, in the middle, unless it takes more lines than two.
+        .min_h(px(ROW * scale))
+        .flex()
+        .flex_col()
+        .justify_center()
         .py(px(8.0 * scale))
         .child(
             div()
@@ -340,14 +345,15 @@ fn thumbnail(
     let shape = picture.as_ref().map_or(1.0, |picture| picture.shape);
     let shape = shape.clamp(0.6, 1.7);
     let (w, h) = (PICTURE.min(PICTURE * shape), PICTURE.min(PICTURE / shape));
-    let rect = Rect::around(WIDE / 2.0, tall / 2.0, w, h);
+    let scale = window.scale_factor();
+    let rect = Rect::around(WIDE / 2.0, tall / 2.0, w, h).snapped(0.0, scale);
     let share = job.fraction.unwrap_or(0.0) as f32;
     let color = match () {
         () if smaller => None,
         () if !job.state.is_finished() && share > 0.0 => Some((palette.accent, share)),
         () => None,
     };
-    let around = Rect::around(WIDE / 2.0, tall / 2.0, w + 7.0, h + 7.0);
+    let around = Rect::around(WIDE / 2.0, tall / 2.0, w + 8.0, h + 8.0).snapped(2.0, scale);
     div()
         .relative()
         .flex_none()
@@ -360,12 +366,12 @@ fn thumbnail(
             picture.as_ref(),
             job.kind,
             palette,
-            window.scale_factor(),
+            scale,
         ))
         .when_some(color, |place, (color, share)| {
             place
-                .child(outline(around, 7.0, 1.5, 1.0, faded(palette.track, 1.0)))
-                .child(outline(around, 7.0, 1.5, share, faded(color, 1.0)))
+                .child(outline(around, 8.0, 2.0, 1.0, faded(palette.track, 1.0)))
+                .child(outline(around, 8.0, 2.0, share, faded(color, 1.0)))
         })
         .into_any_element()
 }
@@ -387,7 +393,7 @@ pub fn carried_out(
 }
 
 /// The line above the rows: what can be done with many of them at once.
-pub fn bar(gracil: &Entity<Gracil>, palette: &Palette, cx: &App) -> Div {
+pub fn bar(gracil: &Entity<Gracil>, cx: &App) -> Div {
     let state = gracil.read(cx);
     let text = state.text;
     let (copies, replaced, again) = (
@@ -395,9 +401,7 @@ pub fn bar(gracil: &Entity<Gracil>, palette: &Palette, cx: &App) -> Div {
         state.pending_for(Choice::Replace).len(),
         state.retry_count(),
     );
-    let (sizes, smaller) = state.total();
     let count = |words: fn(&str) -> String, count: usize| words(&crate::text::number(count));
-    let nothing = copies == 0 && again == 0;
     div()
         .px(px(14.0))
         .h(px(32.0 * theme::text_scale(cx)))
@@ -422,26 +426,9 @@ pub fn bar(gracil: &Entity<Gracil>, palette: &Palette, cx: &App) -> Div {
             let retry = tell(gracil, Gracil::retry);
             bar.child(Button::quiet("retry", count(text.retry_files, again), retry).small())
         })
-        .when(nothing && smaller > 1 && state.left() > 0, |bar| {
-            bar.child(
-                div()
-                    .caption()
-                    .steady()
-                    .px(px(8.0))
-                    .text_color(palette.soft)
-                    .min_w_0()
-                    .truncate()
-                    .child(text.in_all(sizes)),
-            )
-        })
         .child(div().flex_1())
         .when(state.any_removable(), |bar| {
             let clear = tell(gracil, Gracil::clear_open);
             bar.child(Button::quiet("clear", text.clear, clear).small())
         })
-}
-
-/// A quiet mark before words that need a look.
-pub fn mark(palette: &Palette) -> impl IntoElement + use<> {
-    icon(Icon::Warning, 14.0, palette.warn)
 }

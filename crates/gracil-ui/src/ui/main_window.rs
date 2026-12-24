@@ -1,7 +1,7 @@
 //! The main window: the stage, what it says, and the list that opens under it.
 //!
-//! Opening the list is one movement, `open`: the stage takes its place in the corner, the words
-//! follow it and the list is let down from under them. It can turn back at any point.
+//! Opening the list is one movement, `open`: the stage goes to the corner with the words right
+//! under it, they come up beside it, and the list rises to them. It can turn back at any point.
 
 use std::path::PathBuf;
 
@@ -46,12 +46,11 @@ pub struct MainWindow {
     /// What else may need a hand, and how much of it is seen.
     noticed: Option<Notice>,
     notice: Spring,
-    /// How much of the count is seen: at the end a button says the same.
-    count: Spring,
     /// How much of the controls that can wait is seen, and of those that are not always there.
     controls: Spring,
     adding: Spring,
     stopping: Spring,
+    clearing: Spring,
     pausing: Spring,
     /// The whole line of them, which goes while Gracil asks about leaving.
     foot: Spring,
@@ -94,10 +93,10 @@ impl MainWindow {
             said: Words::new(),
             noticed: None,
             notice: Spring::light(1.0),
-            count: Spring::light(0.0),
             controls: Spring::light(0.0),
             adding: Spring::light(0.0),
             stopping: Spring::light(0.0),
+            clearing: Spring::light(0.0),
             pausing: Spring::light(0.0),
             foot: Spring::light(1.0),
             setting: false,
@@ -175,6 +174,8 @@ impl MainWindow {
         let open = state.list_open && scene.moment != Moment::Leaving;
         let always = state.always();
         let busy = state.left() > 0;
+        // Elsewhere there is a button for it.
+        let removable = scene.moment == Moment::Choosing && state.any_removable();
         let can_pause = state.paused || state.being_worked_on() > 0;
         self.open.send(f32::from(open), now);
         self.unfolded.send(f32::from(self.setting), now);
@@ -182,7 +183,7 @@ impl MainWindow {
         let wanted = self.pointed
             || self.setting
             || window.last_input_was_keyboard()
-            || scene.moment != Moment::Working;
+            || scene.moment == Moment::Empty;
         self.controls.send(f32::from(wanted), now);
 
         if state.emptying && self.open.value() < 0.3 {
@@ -202,7 +203,13 @@ impl MainWindow {
                 && let Some(job) = gracil.queue.get(shown)
             {
                 scene.centre = Some(shown);
-                scene.name = job.file_name();
+                if scene.lists {
+                    if !scene.above_list {
+                        scene.note = job.file_name();
+                    }
+                } else {
+                    scene.name = job.file_name();
+                }
             }
             moving
         });
@@ -215,26 +222,22 @@ impl MainWindow {
         }
         self.noticed = notice;
         self.notice.send(1.0, now);
-        self.count.send(
-            f32::from(!matches!(
-                scene.moment,
-                Moment::Finished | Moment::Empty | Moment::Leaving
-            )),
-            now,
-        );
         self.adding
             .send(f32::from(scene.moment != Moment::Empty), now);
         self.stopping.send(f32::from(busy), now);
+        // It takes the place of the one to stop, once that has gone.
+        let clear = removable && self.stopping.value() <= 0.0;
+        self.clearing.send(f32::from(clear), now);
         self.pausing.send(f32::from(can_pause), now);
         self.foot
             .send(f32::from(scene.moment != Moment::Leaving), now);
         for spring in [
             &mut self.open,
             &mut self.notice,
-            &mut self.count,
             &mut self.controls,
             &mut self.adding,
             &mut self.stopping,
+            &mut self.clearing,
             &mut self.pausing,
             &mut self.foot,
             &mut self.unfolded,
@@ -247,9 +250,11 @@ impl MainWindow {
         }
     }
 
-    /// The number or the few words, the name and how it goes, one line each.
-    fn words(&self, scene: &Scene, lit: bool, open: f32, palette: &Palette, cx: &App) -> Div {
+    /// The number or the few words; the file's name, or how the list goes, which opens it; and what
+    /// else there is to know. `aside`, from 0 to 1, they go from the middle to the left.
+    fn words(&self, scene: &Scene, aside: f32, palette: &Palette, cx: &App) -> Div {
         let text = self.gracil.read(cx).text;
+        let lit = self.held_over;
         let big = if lit && scene.moment == Moment::Empty {
             text.release_to_add.to_owned()
         } else {
@@ -260,12 +265,11 @@ impl MainWindow {
         } else {
             scene.note.clone()
         };
-        // In the middle under the picture; against it above the list.
         let line = |words: Div| {
             div()
                 .w_full()
                 .flex()
-                .child(div().flex_grow(1.0 - open).flex_basis(px(0.0)))
+                .child(div().flex_grow(1.0 - aside).flex_basis(px(0.0)))
                 .child(words.min_w_0().flex_shrink_1())
                 .child(div().flex_grow(1.0).flex_basis(px(0.0)))
         };
@@ -275,6 +279,7 @@ impl MainWindow {
             palette.ink
         };
         let fresh = self.said.seen();
+        let centred = aside < 0.5;
         div()
             .w_full()
             .child(line(
@@ -288,32 +293,50 @@ impl MainWindow {
                         }
                     })
                     .text_color(tone)
-                    .when(open < 0.5, Styled::text_center)
+                    .when(centred, Styled::text_center)
                     .child(big),
             ))
             .when(!scene.name.is_empty(), |words| {
-                words.child(line(
-                    div()
-                        .opacity(fresh)
-                        .body()
-                        .steady()
-                        .text_color(palette.ink)
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis_middle()
-                        .child(scene.name.clone()),
-                ))
+                words.child(if scene.lists {
+                    line(
+                        div()
+                            .opacity(self.said.number_seen())
+                            // Its words against the others, not its edge.
+                            .ml(px(-8.0 * aside))
+                            .child(self.list_button(scene, cx)),
+                    )
+                } else {
+                    line(
+                        div()
+                            .opacity(fresh)
+                            .body()
+                            .steady()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .when(centred, Styled::text_center)
+                            .child(scene.name.clone()),
+                    )
+                })
             })
             .when(!note.is_empty(), |words| {
+                let is_name = scene.lists && scene.moment == Moment::Working && !scene.above_list;
                 words.child(line(
                     div()
                         .opacity(fresh)
                         .caption()
                         .steady()
                         .text_color(if lit { palette.accent } else { palette.soft })
+                        .when(centred, |note| {
+                            note.text_center().max_w(px(360.0 * theme::text_scale(cx)))
+                        })
                         .map(|note| {
-                            if open < 0.5 {
-                                note.text_center().max_w(px(360.0 * theme::text_scale(cx)))
+                            if is_name {
+                                note.overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_ellipsis_middle()
+                            } else if centred {
+                                note
                             } else {
                                 note.truncate()
                             }
@@ -321,6 +344,28 @@ impl MainWindow {
                         .child(note),
                 ))
             })
+    }
+
+    /// How the list goes, which opens it and closes it again.
+    fn list_button(&self, scene: &Scene, cx: &App) -> Button {
+        let state = self.gracil.read(cx);
+        let label = if state.list_open {
+            state.text.hide_files
+        } else {
+            state.text.view_files
+        };
+        let toggle = tell(&self.gracil, |gracil, _| {
+            if gracil.list_open {
+                gracil.list_open = false;
+            } else {
+                gracil.show_list(None);
+            }
+        });
+        Button::quiet("list", format!("{label}. {}", scene.name), toggle)
+            .words(scene.name.clone())
+            .hint(label)
+            .unfolds(state.list_open, self.open.value().clamp(0.0, 1.0))
+            .line()
     }
 
     /// What there is to do now, the main thing first.
@@ -363,12 +408,16 @@ impl MainWindow {
                     .collect()
             }
             Moment::Finished => {
-                let alone = state.queue.len() == 1;
-                let failed = scene.tone == Tone::Amiss;
                 let (words, clear) = new_list();
+                // One of the files saved, or the only one there is.
+                let shown = scene.done.first().copied().or(scene.centre);
+                let show = |id| {
+                    let show = tell(gracil, move |gracil, _| gracil.show_in_folder(id));
+                    ("folder", text.show_in_folder, show)
+                };
+                let review = tell(gracil, |gracil, _| gracil.show_problem());
                 let mut actions = Vec::new();
-                if failed && !alone {
-                    let review = tell(gracil, |gracil, _| gracil.show_problem());
+                if scene.tone == Tone::Amiss && scene.lists {
                     actions.push(Button::main("review", text.review_files, review));
                 } else if state.retry_count() > 0 {
                     actions.push(Button::main(
@@ -376,19 +425,16 @@ impl MainWindow {
                         text.retry,
                         tell(gracil, Gracil::retry),
                     ));
+                } else if scene.is_number
+                    && let Some((id, words, show)) = shown.map(show)
+                {
+                    actions.push(Button::main(id, words, show));
                 }
                 actions.push(if actions.is_empty() {
                     Button::main("new", words, clear)
                 } else {
                     Button::quiet("new", words, clear)
                 });
-                if alone && let Some(id) = scene.centre {
-                    let show = tell(gracil, move |gracil, _| gracil.show_in_folder(id));
-                    actions.push(Button::quiet("folder", text.show_in_folder, show));
-                } else if !failed {
-                    let show = tell(gracil, |gracil, _| gracil.show_list(None));
-                    actions.push(Button::quiet("list", text.view_files, show));
-                }
                 actions
             }
             Moment::Leaving => vec![
@@ -409,7 +455,9 @@ impl MainWindow {
     /// One quiet line for whatever else may need a hand.
     fn notice(&self, scene: &Scene, palette: &Palette, cx: &App) -> Option<Div> {
         let gracil = &self.gracil;
-        let text = gracil.read(cx).text;
+        let state = gracil.read(cx);
+        let text = state.text;
+        let open_list = tell(gracil, |gracil, _| gracil.show_list(None));
         let said = |words: String| {
             div()
                 .caption()
@@ -429,14 +477,26 @@ impl MainWindow {
                 press("undo", text.undo.to_owned(), Gracil::undo_clear),
             ],
             Notice::NothingFound => vec![said(text.no_files_found.to_owned())],
-            // The main button already says so.
-            Notice::Attention(_) if scene.moment == Moment::Finished => return None,
             Notice::Attention(count) => vec![
-                files::mark(palette).into_any_element(),
-                press("attention", text.need_attention(count), |gracil, _| {
-                    gracil.show_problem();
-                }),
+                Button::quiet(
+                    "attention",
+                    text.need_attention(count),
+                    tell(gracil, |gracil, _| gracil.show_problem()),
+                )
+                .small()
+                .marked()
+                .into_any_element(),
             ],
+            Notice::Listed => {
+                let files = state.queue.len();
+                vec![
+                    Button::quiet("listed", text.view_files, open_list)
+                        .words(text.files(files))
+                        .unfolds(false, 0.0)
+                        .small()
+                        .into_any_element(),
+                ]
+            }
             Notice::Pending(count) => {
                 vec![press("pending", text.ready(count), |gracil, _| {
                     gracil.show_pending()
@@ -471,69 +531,9 @@ impl MainWindow {
         )
     }
 
-    /// How many are done, which opens the list and closes it again: under the files done, or at
-    /// the end of the line above the list.
-    fn counter(&self, scene: &Scene, room: Room, open: f32, cx: &App) -> Option<AnyElement> {
-        let state = self.gracil.read(cx);
-        let text = state.text;
-        let shown = state.list_open || open > 0.0;
-        let words = match &scene.counter {
-            // On its way out at the end it only counts the last one.
-            _ if scene.moment == Moment::Finished && !shown => {
-                text.counter(state.queue.len(), state.queue.len())
-            }
-            Some(words) => words.clone(),
-            None if shown => text.files(state.queue.len()),
-            None if state.queue.len() > 1 => {
-                let files = state.queue.len();
-                text.counter(files - state.left(), files)
-            }
-            None => return None,
-        };
-        let toggle = tell(&self.gracil, |gracil, _| {
-            if gracil.list_open {
-                gracil.list_open = false;
-            } else {
-                gracil.show_list(None);
-            }
-        });
-        let label = if state.list_open {
-            text.hide_files
-        } else {
-            text.view_files
-        };
-        let seen = self.count.value().max(open);
-        if seen <= 0.0 {
-            return None;
-        }
-        let (x, y) = room.middle.centre();
-        // Centred under the pile, or as close to it as the words leave room for.
-        let half = room.aside.map_or(0.0, |aside| (x - aside - 12.0).max(0.0));
-        // Without piles it has the corner to itself.
-        let top = if room.aside.is_some() { y + 34.0 } else { 16.0 };
-        Some(
-            div()
-                .absolute()
-                .right(px(12.0))
-                .opacity(seen.min(1.0))
-                .top(px(mix(top, 32.0, open)))
-                .min_w(px(2.0 * half * (1.0 - open)))
-                .flex()
-                .justify_center()
-                .child(
-                    Button::quiet("counter", format!("{label}. {words}"), toggle)
-                        .words(words)
-                        .hint(label)
-                        .unfolds(state.list_open, open)
-                        .small(),
-                )
-                .into_any_element(),
-        )
-    }
-
     /// The controls that are always in the same place: adding files, stopping, pausing and how
     /// new files are saved, which opens into its three choices right there.
-    fn foot(&self, scene: &Scene, width: f32, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn foot(&self, width: f32, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let gracil = &self.gracil;
         let state = gracil.read(cx);
         let text = state.text;
@@ -544,8 +544,7 @@ impl MainWindow {
         let (stopping, pausing) = (self.stopping.value(), self.pausing.value());
         let now = place_of(state.always()) as usize;
         let adding = self.adding.value();
-        // Elsewhere there is a button for it.
-        let removable = scene.moment == Moment::Choosing && state.any_removable();
+        let clearing = self.clearing.value();
         let view = cx.entity();
         let folded = div()
             .size_full()
@@ -586,9 +585,15 @@ impl MainWindow {
                             stop,
                         )))
                     })
-                    .when(stopping <= 0.0 && removable, |left| {
+                    .when(stopping <= 0.0 && clearing > 0.0, |left| {
                         let clear = tell(gracil, |gracil, cx| gracil.clear(false, cx));
-                        left.child(Button::round("empty", text.clear, Icon::Close, 32.0, clear))
+                        left.child(div().opacity(clearing.min(1.0)).child(Button::round(
+                            "empty",
+                            text.clear,
+                            Icon::Close,
+                            32.0,
+                            clear,
+                        )))
                     }),
             )
             .when(pausing > 0.0, |foot| {
@@ -797,7 +802,7 @@ impl MainWindow {
 }
 
 /// How far the stage has gone to its corner when the list is `open` this far: ahead of the words,
-/// which would cross it otherwise.
+/// which come up beside it once it is there.
 fn stage_share(open: f32) -> f32 {
     (open * 1.6).min(1.0)
 }
@@ -813,11 +818,11 @@ fn place_of(choice: Option<Choice>) -> f32 {
 /// The room for the stage in a window this large, once the words have theirs.
 fn room(width: f32, height: f32, scale: f32) -> Room {
     let tall = (height - 28.0 - 250.0 * scale).clamp(56.0, 320.0);
-    let wide = (tall * 1.3).min(width - 192.0).max(tall);
-    let aside = wide / 2.0 + 38.0 + 14.0 * scale;
+    let wide = (tall * 1.3).min(width - 208.0).max(tall);
+    let aside = wide / 2.0 + 50.0;
     Room {
         middle: Rect::new((width - wide) / 2.0, 28.0, wide, tall),
-        aside: (aside + 44.0 <= width / 2.0 && tall >= 96.0).then_some(aside),
+        aside: (aside + 54.0 <= width / 2.0 && tall >= 96.0).then_some(aside),
     }
 }
 
@@ -863,28 +868,42 @@ impl Render for MainWindow {
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
-                .when(!actions.is_empty(), |under| {
-                    under.child(
+                .map(|under| {
+                    let notice = self
+                        .notice(&said, &palette, cx)
+                        .map(|line| line.opacity(notice * stretch(fresh, 0.5, 1.0)));
+                    let actions = (!actions.is_empty()).then(|| {
                         div()
                             .opacity(stretch(fresh, 0.35, 1.0))
                             .flex()
                             .flex_wrap()
                             .justify_center()
                             .gap(px(8.0))
-                            .children(actions),
-                    )
+                            // The last one has no edge to be seen: its words end the line.
+                            .when(actions.len() > 1, |line| line.pl(px(14.0)))
+                            .children(actions)
+                    });
+                    // What needs a look is part of how it went; the rest is only by the way.
+                    if matches!(said.notice, Some(Notice::Attention(_))) {
+                        under.children(notice).children(actions)
+                    } else {
+                        under.children(actions).children(notice)
+                    }
                 })
-                .children(
-                    self.notice(&said, &palette, cx)
-                        .map(|line| line.opacity(notice * stretch(fresh, 0.5, 1.0))),
-                )
         });
+        // Right under the picture all the way to its corner, and from there up to its side.
+        let (aside, up) = (stretch(open, 0.05, 0.6), stretch(open, 0.35, 1.0));
+        let above = mix(
+            room.middle.y + room.middle.h,
+            CORNER.y + CORNER.h,
+            stage_share(open),
+        );
         let words = div()
             .absolute()
-            .left(px(mix(EDGE, CORNER.x + CORNER.w + 16.0, follows)))
-            .right(px(mix(EDGE, 108.0 * scale.min(1.6), follows)))
-            .top(px(mix(room.middle.y + room.middle.h + 20.0, 8.0, follows)))
-            .child(self.words(&said, self.held_over, follows, &palette, cx))
+            .left(px(mix(EDGE, CORNER.x + CORNER.w + 16.0, aside)))
+            .right(px(EDGE))
+            .top(px(mix(above + 20.0, 8.0, up * up * (3.0 - 2.0 * up))))
+            .child(self.words(&said, aside, &palette, cx))
             .children(under_words);
 
         let spoken = scene.sentence();
@@ -927,7 +946,7 @@ impl Render for MainWindow {
                         .right_0()
                         .top_0()
                         .h(px(bar + list_height))
-                        .child(files::bar(&self.gracil, &palette, cx))
+                        .child(files::bar(&self.gracil, cx))
                         .child(
                             div()
                                 .relative()
@@ -941,11 +960,10 @@ impl Render for MainWindow {
                         ),
                 )
         });
-        let counter = self.counter(&scene, room, follows, cx);
         let over_picture = self.over_picture(&scene, open, &palette, cx);
         let foot = {
             let seen = self.foot.value().clamp(0.0, 1.0);
-            (seen > 0.0).then(|| self.foot(&scene, width, &palette, cx).opacity(seen))
+            (seen > 0.0).then(|| self.foot(width, &palette, cx).opacity(seen))
         };
 
         div()
@@ -997,8 +1015,6 @@ impl Render for MainWindow {
             )
             .children(files)
             .child(controls::progress(&scene))
-            // The pictures pass in front of it on their way to their pile.
-            .children(counter)
             .children(stage)
             .children(over_picture)
             .child(words)

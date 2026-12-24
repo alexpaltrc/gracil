@@ -174,6 +174,16 @@ pub enum EngineState {
 const ENGINE_WHEN_IDLE: Duration = Duration::from_secs(60);
 
 impl Gracil {
+    /// Takes `id` for being worked on, or for being done with, with no engine behind it.
+    #[cfg(test)]
+    pub fn runs_for_test(&mut self, id: JobId, runs: bool) {
+        if runs {
+            self.running.insert(id, JobControl::default());
+        } else {
+            self.running.remove(&id);
+        }
+    }
+
     /// Starts without a window: the first request (from the command line) decides whether one
     /// is needed (spec §62).
     pub fn start(text: &'static Text, cx: &mut Context<Self>) -> Self {

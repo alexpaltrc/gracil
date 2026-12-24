@@ -42,6 +42,8 @@ pub enum Notice {
     Attention(usize),
     /// Results wait for a choice while the work goes on.
     Pending(usize),
+    /// There are more files than the one shown.
+    Listed,
     /// Files were left unfinished last time.
     Unfinished(usize),
     /// Results can be dragged out of the window.
@@ -65,13 +67,19 @@ pub struct Scene {
     /// The one thing to read: a number, or a few words.
     pub big: String,
     pub is_number: bool,
+    /// The file it is about, or how the whole list goes: `3 of 8`.
     pub name: String,
+    /// The name is the list's, and opens it.
+    pub lists: bool,
+    /// The list is open under it.
+    pub above_list: bool,
     pub note: String,
-    /// `3 of 8`, for a list of more than one.
-    pub counter: Option<String>,
     pub notice: Option<Notice>,
 }
 
+/// How many files are asked for each pile: the three it shows, and one to take the place of
+/// whichever still stands in the middle.
+const PILE: usize = 4;
 /// How light a picture ever looks: past this it would be too small to recognize.
 const LIGHTEST: f32 = 0.5;
 /// How much lighter a picture looks while its file is on its way, before its size is known.
@@ -80,6 +88,16 @@ const ON_THE_WAY: f32 = 0.14;
 /// How large to draw a file made smaller by `share`: its area is what it weighs.
 fn weight_after(share: f64) -> f32 {
     ((1.0 - share).max(0.0).sqrt() as f32).clamp(LIGHTEST, 0.94)
+}
+
+/// What tells one thing to say from another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Subject {
+    pub moment: Moment,
+    pub is_number: bool,
+    file: Option<JobId>,
+    lists: bool,
+    above_list: bool,
 }
 
 impl Scene {
@@ -94,14 +112,54 @@ impl Scene {
                 is_number: false,
                 name: String::new(),
                 note: gracil.exit_explanation(),
+                lists: false,
                 notice: None,
-                next: Vec::new(),
-                done: Vec::new(),
-                counter: None,
                 ..Self::about(gracil, gracil.current())
             };
         }
-        Self::about(gracil, gracil.current())
+        if gracil.emptying {
+            return Self::about(gracil, None);
+        }
+        let scene = Self::about(gracil, gracil.current());
+        if gracil.list_open && !gracil.queue.is_empty() {
+            scene.above_the_list(gracil)
+        } else {
+            scene
+        }
+    }
+
+    /// Over the open list, whose rows speak for each file, only the whole is left to say.
+    fn above_the_list(mut self, gracil: &Gracil) -> Self {
+        self.above_list = true;
+        let text = gracil.text;
+        let files = text.files(gracil.queue.len());
+        let (sizes, smaller) = gracil.total();
+        let change = if smaller > 0 {
+            text.change(sizes)
+        } else {
+            String::new()
+        };
+        match self.moment {
+            Moment::Working if self.lists && self.is_number => Self {
+                note: change,
+                ..self
+            },
+            Moment::Choosing => Self {
+                big: text.ready(gracil.waiting_count()),
+                is_number: false,
+                tone: Tone::Going,
+                name: files,
+                lists: true,
+                note: change,
+                ..self
+            },
+            _ if !self.lists => Self {
+                name: files,
+                lists: true,
+                ..self
+            },
+            _ => self,
+        }
     }
 
     /// The mini-window's: a file that went wrong unseen comes first.
@@ -127,8 +185,9 @@ impl Scene {
             big: String::new(),
             is_number: false,
             name: job.map(Job::file_name).unwrap_or_default(),
+            lists: false,
+            above_list: false,
             note: String::new(),
-            counter: None,
             notice: notice(gracil),
         };
         let Some(job) = job else {
@@ -149,8 +208,12 @@ impl Scene {
             tone: Tone::Good,
             weight,
             line: Some(1.0),
-            next: gracil.also_waiting(job.id, 3),
-            done: gracil.recent(3, Some(job.id)),
+            next: gracil.also_waiting(job.id, PILE),
+            done: gracil.recent(PILE, Some(job.id)),
+            // The rest of the list is one press away.
+            notice: base
+                .notice
+                .or((gracil.queue.len() > 1).then_some(Notice::Listed)),
             ..base
         };
         match outcome {
@@ -230,16 +293,21 @@ impl Scene {
             moment: Moment::Working,
             weight: 1.0 - ON_THE_WAY * own,
             line: Some(share),
-            next: gracil.upcoming(job.id, 3),
-            done: gracil.recent(3, Some(job.id)),
-            counter: progress.map(|list| text.counter(list.done, list.files)),
+            next: gracil.upcoming(job.id, PILE),
+            done: gracil.recent(PILE, Some(job.id)),
             ..base
+        };
+        let files = gracil.queue.len();
+        let count = match progress {
+            Some(list) => Some(text.counter(list.done, list.files)),
+            None => (files > 1).then(|| text.counter(files - gracil.left(), files)),
         };
         // Nothing can start: the reason is what matters.
         if let Some(reason) = status.reason {
             return Self {
                 big: status.label,
-                name: String::new(),
+                lists: count.is_some(),
+                name: count.unwrap_or_default(),
                 note: reason.to_owned(),
                 tone: Tone::Amiss,
                 line: Some(0.0),
@@ -247,21 +315,32 @@ impl Scene {
             };
         }
         let held = gracil.paused || gracil.waiting_for_battery(job.state);
-        let mut note = match gracil.time_left() {
+        let how = match gracil.time_left() {
+            _ if gracil.gathering > 0 => text.looking_for_more.to_owned(),
             Some(time) if job.state == JobState::Compressing && !held => text.time_left(time),
             // The number above is the only one: how far this file is, its picture says.
             _ if job.state == JobState::Compressing && !held => text.compressing.to_owned(),
             _ => status.label,
         };
-        if gracil.gathering > 0 {
-            note = format!("{note} · {}", text.looking_for_more);
-        }
-        Self {
+        let base = Self {
             big: text::progress(f64::from(share)),
             is_number: true,
             tone: if held { Tone::Held } else { Tone::Going },
-            note,
             ..base
+        };
+        // The number is the whole list's, and so is what stands right under it.
+        match count {
+            Some(count) => Self {
+                note: base.name,
+                name: if how == text.compressing {
+                    count
+                } else {
+                    format!("{count} · {how}")
+                },
+                lists: true,
+                ..base
+            },
+            None => Self { note: how, ..base },
         }
     }
 
@@ -282,7 +361,7 @@ impl Scene {
             } else {
                 Tone::Held
             },
-            counter: (!alone).then(|| text.files(gracil.queue.len())),
+            lists: !alone,
             ..base
         };
         // A lone file that went wrong or stayed the same says why.
@@ -300,25 +379,30 @@ impl Scene {
         if smaller == 0 {
             return Self {
                 big: headline,
-                name: String::new(),
-                note: text.summary(finished),
+                name: text.summary(finished),
+                lists: true,
                 ..base
             };
         }
         let change = text.change(sizes);
-        let done = if alone {
-            status(gracil, job).label
-        } else {
-            text.summary(finished)
+        // Those that need attention have a line of their own.
+        let fine = crate::app::Finished {
+            failed: 0,
+            ..*finished
         };
         Self {
             big: text.shrunk(sizes.smaller_by()),
             is_number: true,
-            name: if alone { base.name } else { change.clone() },
-            note: match (alone, stopped) {
-                (true, _) => format!("{change} · {done}"),
-                (false, false) => done,
-                (false, true) => format!("{headline} · {done}"),
+            name: if alone {
+                base.name
+            } else {
+                text.summary(&fine)
+            },
+            note: match (gracil.folder_problem, alone, stopped) {
+                (Some(_), ..) => text.cannot_show_in_folder.to_owned(),
+                (None, true, _) => format!("{change} · {}", status(gracil, job).label),
+                (None, false, false) => change,
+                (None, false, true) => format!("{headline} · {change}"),
             },
             weight: if alone {
                 weight_after(sizes.smaller_by())
@@ -347,20 +431,27 @@ impl Scene {
             big: status.label,
             is_number: false,
             name: job.file_name(),
+            lists: false,
+            above_list: false,
             note: status.reason.unwrap_or_default().to_owned(),
-            counter: None,
             notice: None,
         }
     }
 
     /// What tells one thing to say from another: words fade in when it changes, and numbers that
     /// only move on don't.
-    pub fn subject(&self) -> (Moment, Option<JobId>, bool) {
+    pub fn subject(&self) -> Subject {
         let subject = match self.moment {
             Moment::Working | Moment::Choosing => self.centre,
             _ => None,
         };
-        (self.moment, subject, self.is_number)
+        Subject {
+            moment: self.moment,
+            file: subject,
+            is_number: self.is_number,
+            lists: self.lists,
+            above_list: self.above_list,
+        }
     }
 
     /// Everything in one sentence, for screen readers.
@@ -376,7 +467,7 @@ impl Scene {
     /// What is worth saying aloud when it changes: not each step of a number.
     pub fn news(&self) -> String {
         if self.moment == Moment::Working && self.is_number {
-            self.name.clone()
+            if self.lists { &self.note } else { &self.name }.clone()
         } else {
             self.sentence()
         }
@@ -441,8 +532,10 @@ pub fn status(gracil: &Gracil, job: &Job) -> Status {
             Status::plain(text.low_battery)
         }
         JobState::Pending | JobState::Prepared => match gracil.engine {
-            EngineState::Starting => Status::plain(text.getting_ready),
-            EngineState::Ready(_) => Status::plain(text.waiting),
+            EngineState::Starting if gracil.current().is_some_and(|now| now.id == job.id) => {
+                Status::plain(text.getting_ready)
+            }
+            EngineState::Starting | EngineState::Ready(_) => Status::plain(text.waiting),
             EngineState::Unavailable => Status {
                 label: text.cannot_start.into(),
                 reason: Some(if crate::place::inside_zip() {

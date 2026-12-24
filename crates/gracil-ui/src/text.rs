@@ -137,7 +137,6 @@ pub struct Text {
     tray_waiting: fn(usize, &str) -> String,
     counter: fn(&str, &str) -> String,
     files: fn(usize, &str) -> String,
-    in_all: fn(&str, u32) -> String,
     copies_size: fn(&str) -> String,
     space_freed: fn(&str) -> String,
     /// The count, and the count written in the user's number format.
@@ -226,11 +225,6 @@ impl Text {
             self.size(sizes.original),
             self.size(sizes.compressed)
         )
-    }
-
-    /// The whole list together: `In all: 3.4 GB → 2.2 GB, 35% smaller`.
-    pub fn in_all(&self, sizes: Sizes) -> String {
-        (self.in_all)(&self.change(sizes), rounded_percent(sizes.smaller_by()))
     }
 
     /// The size of added copies and the space freed by replacements, when present.
@@ -438,7 +432,6 @@ static ENGLISH: Text = Text {
         1 => "1 file".to_owned(),
         _ => format!("{written} files"),
     },
-    in_all: |change, percent| format!("In all: {change}, {percent}% smaller"),
     copies_size: |amount| format!("{amount} in copies"),
     space_freed: |amount| format!("{amount} freed"),
     unfinished: |count, written| match count {
@@ -618,7 +611,6 @@ static SPANISH: Text = Text {
         1 => "1 archivo".to_owned(),
         _ => format!("{written} archivos"),
     },
-    in_all: |change, percent| format!("En total: {change}, {percent}% más pequeño"),
     copies_size: |amount| format!("{amount} en copias"),
     space_freed: |amount| format!("{amount} liberados"),
     unfinished: |count, written| match count {
@@ -989,7 +981,6 @@ mod tests {
             compressed: 65 * 1024 * 1024,
         };
         assert_eq!(en.change(sizes), "100 MB → 65 MB");
-        assert_eq!(en.in_all(sizes), "In all: 100 MB → 65 MB, 35% smaller");
         assert_eq!(es.shrunk(sizes.smaller_by()), "−35%");
     }
 }

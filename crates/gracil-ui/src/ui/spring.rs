@@ -71,6 +71,10 @@ impl Spring {
         *self = Self::with(self.config, value, self.near);
     }
 
+    pub fn rests(&self) -> bool {
+        self.since.is_none()
+    }
+
     /// Moves it on to `now`. Says whether it still has some way to go.
     pub fn moves(&mut self, now: Instant, still: bool) -> bool {
         self.advance(now);
