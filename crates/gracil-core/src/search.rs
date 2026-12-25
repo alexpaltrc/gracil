@@ -330,7 +330,7 @@ pub fn find_level(
 fn bits_per_pixel(bit_rate: f64, picture: Option<(u32, u32)>, fps: Option<f64>) -> Option<f64> {
     let (width, height) = picture?;
     let pixels = f64::from(width) * f64::from(height) * fps.filter(|fps| *fps > 0.0)?;
-    (pixels > 0.0 && bit_rate > 0.0).then(|| bit_rate / pixels)
+    (pixels > 0.0 && bit_rate > 0.0).then_some(bit_rate / pixels)
 }
 
 /// The level measured first for a video unlike any searched before, from the `bits` its source
