@@ -2,10 +2,15 @@
 
 What's new in each version of Gracil.
 
-## 1.2 (in development)
+## 1.2 (2026-12-24)
 
 ### New
 
+- **Gracil now installs like any other app.** Download the installer, open it, and Gracil is in the
+  Start menu; there is no zip to unpack anymore. Uninstall it from Windows' Settings; your
+  preferences stay in its folder. If you have 1.1 from its zip, first right-click Gracil next to
+  the clock and choose **Prepare to delete Gracil**, and then run the installer. Your settings
+  start afresh.
 - **A new interface, made from scratch.** The picture of your photo or video is now the progress: a
   line fills around it, and it gets lighter as it is compressed. Files wait on the left and rest
   on the right once done. At the end, the pictures come together and one number says how much
@@ -41,10 +46,6 @@ What's new in each version of Gracil.
   long is left. For new installations, it no longer opens by itself when you compress from File
   Explorer; you can turn that on by right-clicking Gracil next to the clock.
 - Gracil remembers where you left its window.
-- Gracil comes as a Windows installer. Uninstall it from Settings to remove its shortcuts and File
-  Explorer commands; your preferences stay in its folder. If you have 1.1 from its zip, first
-  right-click Gracil next to the clock and choose **Prepare to delete Gracil**, and then run the
-  installer. Your settings start afresh.
 
 ### Fixed
 

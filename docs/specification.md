@@ -1144,7 +1144,7 @@ ADR 0053).
 
 # 84. Definition of success
 
-A normal Windows 11 user can unpack Gracil, drag videos into it, understand it immediately, add
+A normal Windows 11 user can install Gracil, drag videos into it, understand it immediately, add
 more files without losing existing ones, compress them without understanding codecs, pause and
 resume, safely replace originals, save compressed copies, preserve important metadata, use the
 best hardware path automatically with CPU fallback, select several videos in Explorer, right-click,

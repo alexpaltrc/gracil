@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "gracil-core"
-version = "1.2.0-dev"
+version = "1.2.0"
 dependencies = [
  "exoquant",
  "image",
@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "gracil-ui"
-version = "1.2.0-dev"
+version = "1.2.0"
 dependencies = [
  "embed-resource",
  "futures",
@@ -2135,7 +2135,7 @@ dependencies = [
 
 [[package]]
 name = "gracil-windows"
-version = "1.2.0-dev"
+version = "1.2.0"
 dependencies = [
  "clipboard-win",
  "gracil-core",
