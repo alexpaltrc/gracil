@@ -35,24 +35,37 @@ pub fn set_suspended(process_id: u32, suspended: bool) -> io::Result<()> {
 }
 
 fn suspend(process_id: u32) -> io::Result<()> {
+    suspend_all(|| threads_of(process_id))
+}
+
+/// Suspends every thread `threads` finds, or none of them.
+fn suspend_all(mut threads: impl FnMut() -> io::Result<Vec<u32>>) -> io::Result<()> {
     let mut suspended: Vec<Thread> = Vec::new();
+    let done = suspend_each(&mut threads, &mut suspended);
+    if done.is_err() {
+        // Never leave FFmpeg half-frozen.
+        for handle in &suspended {
+            handle.resume();
+        }
+    }
+    done
+}
+
+fn suspend_each(
+    threads: &mut impl FnMut() -> io::Result<Vec<u32>>,
+    suspended: &mut Vec<Thread>,
+) -> io::Result<()> {
     let mut seen = HashSet::new();
     // A thread can start while the others are being suspended; look again until none is new.
     loop {
         let mut found_new = false;
-        for thread in threads_of(process_id)? {
+        for thread in threads()? {
             if !seen.insert(thread) {
                 continue;
             }
             found_new = true;
             let Some(handle) = open(thread) else { continue };
-            if let Err(error) = handle.suspend() {
-                // Never leave FFmpeg half-frozen.
-                for handle in &suspended {
-                    handle.resume();
-                }
-                return Err(error);
-            }
+            handle.suspend()?;
             suspended.push(handle);
         }
         if !found_new {
@@ -167,6 +180,26 @@ mod tests {
 
         assert!(still_running, "it would have finished if it were running");
         assert!(status.success());
+    }
+
+    #[test]
+    fn a_pause_that_fails_midway_leaves_the_process_running() {
+        let mut child = short_process();
+        let mut looks = 0;
+        let paused = suspend_all(|| {
+            looks += 1;
+            if looks == 1 {
+                threads_of(child.id())
+            } else {
+                Err(io::Error::other("no memory for the list"))
+            }
+        });
+        assert!(paused.is_err());
+        sleep(Duration::from_millis(4_000));
+        let ended = child.try_wait().unwrap().is_some();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(ended, "it is still frozen");
     }
 
     #[test]
