@@ -10,7 +10,7 @@ How Gracil finds and drives FFmpeg. Decision records:
 `toolchain::find` runs at startup, off the UI thread:
 
 1. The copy installed with Gracil, the `ffmpeg` folder beside `gracil.exe` (`Origin::Bundled`).
-2. Every folder on `PATH` holding both `ffmpeg.exe` and `ffprobe.exe` (`Origin::System`):
+2. Every folder `PATH` lists in full holding both `ffmpeg.exe` and `ffprobe.exe` (`Origin::System`):
    what a development build uses, since it has no `ffmpeg` folder beside it.
 
 The first one whose `-encoders` listing includes `libx265` wins. Gracil never downloads FFmpeg;

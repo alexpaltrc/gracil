@@ -13,6 +13,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::ManuallyDrop;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::FromRawHandle;
 use std::ptr;
 use std::sync::{Mutex, PoisonError};
@@ -23,7 +24,9 @@ use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED,
     GetLastError, INVALID_HANDLE_VALUE,
 };
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_INBOUND, SECURITY_ANONYMOUS,
+};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, WaitNamedPipeW,
@@ -32,7 +35,7 @@ use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
 use windows_sys::Win32::System::Threading::{CreateMutexW, GetCurrentProcessId, OpenMutexW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
-use crate::wide;
+use crate::{owner, wide};
 
 /// What this Gracil goes by among the running programs. Gracil Dev and a development build each
 /// have a name of their own, so each runs beside the others instead of handing them its request
@@ -250,8 +253,9 @@ fn forward_to(
     };
     let deadline = Instant::now() + PATIENCE;
     loop {
-        match OpenOptions::new().write(true).open(name) {
+        match open(name) {
             Ok(mut pipe) => return pipe.write_all(&message).map(|()| Forwarded::Sent),
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return Err(error),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
                 let wide_name = wide(name);
@@ -266,6 +270,20 @@ fn forward_to(
             // soon, so the request reaches it as soon as it listens (ADR 0066).
             Err(_) => thread::sleep(Duration::from_millis(20)),
         }
+    }
+}
+
+/// Opens the pipe `name`, only if it is this person's: pipe names are shared by everyone who uses
+/// the computer. Whoever serves it learns nothing about who opened it.
+fn open(name: &str) -> io::Result<File> {
+    let pipe = OpenOptions::new()
+        .write(true)
+        .security_qos_flags(SECURITY_ANONYMOUS)
+        .open(name)?;
+    if owner::is_trusted(&pipe)? {
+        Ok(pipe)
+    } else {
+        Err(io::ErrorKind::PermissionDenied.into())
     }
 }
 
