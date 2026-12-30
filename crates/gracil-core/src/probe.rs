@@ -74,14 +74,16 @@ pub struct MediaInfo {
     pub streams: Vec<Stream>,
     /// Container-level metadata keys (values are not needed and not kept).
     pub tag_keys: Vec<String>,
+    /// The file is one still picture, such as a TGA or a JPEG 2000, that FFmpeg presents as a
+    /// one-frame video.
+    pub still_picture: bool,
 }
 
 impl MediaInfo {
-    /// Real video streams, excluding cover art.
+    /// Real video streams, excluding cover art and still pictures.
     pub fn has_video(&self) -> bool {
-        self.streams
-            .iter()
-            .any(|s| s.kind == StreamKind::Video && !s.attached_pic)
+        let mut streams = self.streams.iter();
+        !self.still_picture && streams.any(|s| s.kind == StreamKind::Video && !s.attached_pic)
     }
 }
 
@@ -149,6 +151,8 @@ struct RawOutput {
 
 #[derive(Deserialize, Default)]
 struct RawFormat {
+    #[serde(default)]
+    format_name: String,
     duration: Option<String>,
     #[serde(default)]
     tags: BTreeMap<String, String>,
@@ -208,8 +212,15 @@ fn parse(json: &[u8]) -> Result<MediaInfo, ProbeError> {
     Ok(MediaInfo {
         duration,
         streams,
+        still_picture: is_still_picture(&raw.format.format_name),
         tag_keys: raw.format.tags.into_keys().collect(),
     })
+}
+
+/// Whether FFmpeg read the file with one of its readers of still pictures: `image2`, or one named
+/// after the kind of picture (`j2k_pipe`, `psd_pipe`). `tty` draws a text file.
+fn is_still_picture(format_name: &str) -> bool {
+    matches!(format_name, "image2" | "tty") || format_name.ends_with("_pipe")
 }
 
 #[cfg(test)]

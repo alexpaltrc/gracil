@@ -279,3 +279,26 @@ fn a_video_with_much_of_its_picture_damaged_is_left_alone() {
     assert!(leftovers(&dir.0).is_empty(), "{:?}", leftovers(&dir.0));
     assert_eq!(std::fs::read(&source).unwrap(), bytes);
 }
+
+#[test]
+fn a_still_picture_is_never_made_into_a_video() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    for name in ["drawing.tga", "scan.jp2"] {
+        let source = dir.0.join(name);
+        let status = Command::new(engine.toolchain.ffmpeg_path())
+            .args(["-hide_banner", "-v", "error", "-f", "lavfi"])
+            .args(["-i", "testsrc2=s=320x240", "-frames:v", "1"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{name}");
+
+        let result = compress(&engine, &source, &JobControl::default(), &mut |_| {});
+        assert!(
+            matches!(result, Err(CompressError::NoVideo)),
+            "{name}: {result:?}"
+        );
+        assert!(leftovers(&dir.0).is_empty());
+    }
+}

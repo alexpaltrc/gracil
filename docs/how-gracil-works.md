@@ -456,7 +456,8 @@ browsers), so you never have to wonder whether the result will open.
 
 These are the kinds the file picker and File Explorer's menu offer. A video of another kind that
 you drop onto the window is tried too: Gracil never turns a video away just because it is
-unusual.
+unusual. A still picture of a kind Gracil doesn't read (such as TGA, PSD or JPEG 2000) isn't made
+into a video: Gracil says there is no video in it.
 
 A few things only some formats can hold don't fit in MP4, so they are left out and the video is
 kept:

@@ -419,6 +419,7 @@ mod tests {
             duration: None,
             streams,
             tag_keys: Vec::new(),
+            still_picture: false,
         }
     }
 
