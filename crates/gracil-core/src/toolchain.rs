@@ -1,5 +1,6 @@
 //! Finding the FFmpeg executables Gracil runs (spec §20.1, ADR 0050).
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -63,26 +64,41 @@ impl Toolchain {
     }
 }
 
-/// jpegli's `cjpegli.exe` (ADR 0034): next to Gracil's own executable, where the zip puts it,
-/// or, while developing, where `scripts/build-jpegli.ps1` builds it inside `target`.
+/// jpegli's `cjpegli.exe` (ADR 0034): next to Gracil's own executable, where the installer puts
+/// it, or, while developing, where `scripts/build-jpegli.ps1` builds it inside `target`.
 pub fn find_jpegli() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
-    let found = exe
-        .ancestors()
-        .skip(1)
-        .take(4)
-        .flat_map(|dir| {
-            [
-                dir.join("cjpegli.exe"),
-                dir.join(r"jpegli\build\tools\cjpegli.exe"),
-            ]
-        })
-        .find(|path| path.is_file());
+    let found = jpegli_places(&exe).into_iter().find(|path| path.is_file());
     match &found {
         Some(path) => info!(path = %path.display(), "using jpegli"),
         None => warn!("jpegli not found; photos cannot be compressed"),
     }
     found
+}
+
+/// Where `cjpegli.exe` may be for the Gracil at `exe`: its own folder and, only for a build inside
+/// `target`, the folders from there up to `target`.
+fn jpegli_places(exe: &Path) -> Vec<PathBuf> {
+    let folders: Vec<&Path> = exe.ancestors().skip(1).take(4).collect();
+    let target = folders
+        .iter()
+        .position(|dir| dir.file_name().is_some_and(|name| name == "target"));
+    match target {
+        Some(target) => folders[..=target]
+            .iter()
+            .flat_map(|dir| {
+                [
+                    dir.join("cjpegli.exe"),
+                    dir.join(r"jpegli\build\tools\cjpegli.exe"),
+                ]
+            })
+            .collect(),
+        None => folders
+            .first()
+            .map(|dir| dir.join("cjpegli.exe"))
+            .into_iter()
+            .collect(),
+    }
 }
 
 pub(crate) fn hidden_command(program: &Path) -> Command {
@@ -152,9 +168,17 @@ pub fn find() -> Option<Resolved> {
     let bundled = bundled_dir().and_then(|dir| Toolchain::in_dir(&dir, Origin::Bundled));
     let system = std::env::var_os("PATH")
         .into_iter()
-        .flat_map(|path| std::env::split_paths(&path).collect::<Vec<_>>())
+        .flat_map(|path| whole_folders(&path))
         .filter_map(|dir| Toolchain::in_dir(&dir, Origin::System));
     bundled.into_iter().chain(system).find_map(qualify)
+}
+
+/// The folders `path` lists in full. One relative to wherever Gracil was started from, such as the
+/// folder of the video being opened, is not somewhere programs are installed.
+fn whole_folders(path: &OsStr) -> Vec<PathBuf> {
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .collect()
 }
 
 /// Accepts `candidate` only if FFmpeg itself reports the encoders Gracil depends on.
@@ -175,5 +199,42 @@ fn qualify(candidate: Toolchain) -> Option<Resolved> {
             warn!(path = %candidate.ffmpeg.display(), %error, "skipping FFmpeg that failed to run");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn an_installed_gracil_uses_only_the_jpegli_beside_it() {
+        let folder = Path::new("Programs").join("Gracil");
+        assert_eq!(
+            jpegli_places(&folder.join("gracil.exe")),
+            [folder.join("cjpegli.exe")]
+        );
+    }
+
+    #[test]
+    fn a_build_finds_jpegli_up_to_its_target_folder() {
+        let target = Path::new("code").join("target");
+        let places = jpegli_places(&target.join("release").join("examples").join("compress.exe"));
+        assert!(places.contains(&target.join(r"jpegli\build\tools\cjpegli.exe")));
+        assert!(!places.contains(&Path::new("code").join("cjpegli.exe")));
+    }
+
+    #[test]
+    fn only_whole_folders_of_path_are_searched() {
+        let whole = std::env::temp_dir();
+        let path = std::env::join_paths([
+            Path::new(""),
+            Path::new("."),
+            Path::new("tools"),
+            whole.as_path(),
+        ])
+        .unwrap();
+        assert_eq!(whole_folders(&path), [whole]);
     }
 }
