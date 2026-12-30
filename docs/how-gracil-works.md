@@ -505,9 +505,10 @@ makes them smaller, and you choose **Replace** or **Save copy**.
 - **Never heavier.** An image is only offered when the result is clearly smaller.
 - **What stays:** the date taken, the camera, the place, descriptions and captions, which way is
   up, and the colors.
-- **Not accepted:** moving images (for now), camera RAW files, JPEG XL, and photos stored in HDR.
-  They are left exactly as they are, and Gracil says what to do instead. They aren't offered in the file
-  picker or in File Explorer's menu.
+- **Not accepted:** moving images (for now), TIFF files with several pages (a scanned
+  document, for example), camera RAW files, JPEG XL, and photos stored in HDR. They are left
+  exactly as they are, and Gracil says what to do instead. Kinds of file that are never accepted
+  aren't offered in the file picker or in File Explorer's menu.
 - **How long:** a phone photo takes under a second, or a few seconds when it was already
   compressed; a large PNG a few seconds; a very large photo compressed again about ten seconds.
   Gracil only checks how a result looks when it could be kept, and while one photo is being made

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use gracil_core::compress::{CompressError, Engine, compress};
 use gracil_core::encode::JobControl;
+use gracil_core::images::{self, ImageError};
 use gracil_core::probe::{self, StreamKind};
 use gracil_core::toolchain;
 
@@ -301,4 +302,33 @@ fn a_still_picture_is_never_made_into_a_video() {
         );
         assert!(leftovers(&dir.0).is_empty());
     }
+}
+
+#[test]
+fn a_moving_avif_or_a_tiff_of_several_pages_never_loses_the_rest() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let moving = dir.0.join("moving.avif");
+    let status = Command::new(engine.toolchain.ffmpeg_path())
+        .args(["-hide_banner", "-v", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc2=s=320x240:r=5", "-frames:v", "5"])
+        .args(["-c:v", "libsvtav1", "-preset", "12"])
+        .arg(&moving)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let result = images::compress(&engine, &moving, &JobControl::default(), &mut |_| {});
+    assert!(matches!(result, Err(ImageError::Animated)), "{result:?}");
+
+    // Two directories of one entry each, the width: enough to tell there are two pages.
+    let pages = dir.0.join("scan.tif");
+    let mut bytes = b"II*\0\x08\0\0\0".to_vec();
+    for next in [26u32, 0] {
+        bytes.extend(b"\x01\0\0\x01\x04\0\x01\0\0\0\x64\0\0\0");
+        bytes.extend(next.to_le_bytes());
+    }
+    std::fs::write(&pages, bytes).unwrap();
+    let result = images::compress(&engine, &pages, &JobControl::default(), &mut |_| {});
+    assert!(matches!(result, Err(ImageError::NotAccepted)), "{result:?}");
+    assert!(leftovers(&dir.0).is_empty());
 }

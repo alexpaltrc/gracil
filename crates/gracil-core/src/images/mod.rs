@@ -15,6 +15,7 @@ mod jpeg;
 mod png;
 mod score;
 mod ssimulacra2;
+mod tiff;
 
 use std::ffi::OsString;
 use std::fs;
@@ -134,9 +135,17 @@ enum Format {
     /// WebP, TIFF and BMP: read by the `image` crate.
     Other,
     WebP,
+    /// A sequence of pictures stored like a HEIC or an AVIF.
+    Moving,
     NotAccepted,
     Unknown,
 }
+
+/// The kinds a HEIC, HEIF or AVIF with a still picture says it is, itself or among those it is
+/// compatible with.
+const STILL_KINDS: [&[u8; 4]; 7] = [
+    b"mif1", b"mif2", b"heic", b"heix", b"heim", b"heis", b"avif",
+];
 
 impl Format {
     fn sniff(data: &[u8]) -> Self {
@@ -146,7 +155,7 @@ impl Format {
         } else if png::is_png(data) {
             Self::Png
         } else if at(4..8) == b"ftyp" {
-            Self::Heif
+            Self::sniff_heif(data)
         } else if at(0..4) == b"RIFF" && at(8..12) == b"WEBP" {
             Self::WebP
         } else if data.starts_with(b"II*\0")
@@ -159,6 +168,26 @@ impl Format {
             || data.starts_with(b"\0\0\0\x0cJXL ")
         {
             Self::NotAccepted
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// Tells a picture from a moving one, and from a video with a picture's name, by the kinds the
+    /// file says it is: its main one first, then those it is compatible with.
+    fn sniff_heif(data: &[u8]) -> Self {
+        let kind = |at: usize| data.get(at..at + 4).unwrap_or_default();
+        let len = data
+            .first_chunk::<4>()
+            .map_or(0, |len| u32::from_be_bytes(*len) as usize)
+            .min(data.len());
+        if matches!(kind(8), b"avis" | b"msf1" | b"hevc" | b"hevx") {
+            Self::Moving
+        } else if std::iter::once(8)
+            .chain((16..len).step_by(4))
+            .any(|at| STILL_KINDS.iter().any(|still| kind(at) == *still))
+        {
+            Self::Heif
         } else {
             Self::Unknown
         }
@@ -252,6 +281,7 @@ pub fn compress_prepared(
     let format = Format::sniff(&data);
     info!(?format, size = data.len(), "compressing image");
     let (bytes, target) = match format {
+        Format::Moving => return Err(ImageError::Animated),
         Format::NotAccepted => return Err(ImageError::NotAccepted),
         Format::Unknown => return Err(ImageError::Unreadable("unknown format".into())),
         Format::Jpeg => {
@@ -296,6 +326,9 @@ pub fn compress_prepared(
             } else {
                 if format == Format::WebP && is_animated_webp(&data) {
                     return Err(ImageError::Animated);
+                }
+                if tiff::has_pages(&data) {
+                    return Err(ImageError::NotAccepted);
                 }
                 decode_with_image(&data, true)?
             };
