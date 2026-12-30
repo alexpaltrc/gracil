@@ -62,14 +62,24 @@ pub fn place_main(window: u64, saved: Option<(i32, i32)>) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    let bounds = window_rect(window as HWND)?;
     let work = info.rcWork;
-    let (x, y) = position_in(
-        saved,
-        (work.left, work.top, work.right, work.bottom),
-        (bounds.right - bounds.left, bounds.bottom - bounds.top),
-    );
-    move_to(window, x, y)
+    let work = (work.left, work.top, work.right, work.bottom);
+    let size = window_size(window as HWND)?;
+    let (x, y) = position_in(saved, work, size);
+    move_to(window, x, y)?;
+    // On a screen of another scale the window took another size on arriving there: its place is
+    // worked out again, or it could end past the edge or off center.
+    let arrived = window_size(window as HWND)?;
+    if arrived != size {
+        let (x, y) = position_in(saved, work, arrived);
+        move_to(window, x, y)?;
+    }
+    Ok(())
+}
+
+fn window_size(hwnd: HWND) -> io::Result<(i32, i32)> {
+    let bounds = window_rect(hwnd)?;
+    Ok((bounds.right - bounds.left, bounds.bottom - bounds.top))
 }
 
 fn position_in(
