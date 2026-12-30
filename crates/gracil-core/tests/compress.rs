@@ -332,3 +332,81 @@ fn a_moving_avif_or_a_tiff_of_several_pages_never_loses_the_rest() {
     assert!(matches!(result, Err(ImageError::NotAccepted)), "{result:?}");
     assert!(leftovers(&dir.0).is_empty());
 }
+
+/// A TIFF of 64 × 64 with transparency, holding when it was taken (EXIF), its camera, and a
+/// description with a sideways orientation in it (XMP).
+fn described_tiff() -> Vec<u8> {
+    const SIDE: u32 = 64;
+    let pixels: Vec<u8> = (0..SIDE * SIDE)
+        .flat_map(|n| {
+            [
+                (n % SIDE * 4) as u8,
+                (n / SIDE * 4) as u8,
+                90,
+                (n % 251) as u8,
+            ]
+        })
+        .collect();
+    let xmp = br#"<x:xmpmeta tiff:Orientation="6">Grandma's birthday</x:xmpmeta>"#;
+    // The picture, then each long value, then the EXIF directory, then the main one.
+    let mut file = b"II*\0\0\0\0\0".to_vec();
+    let mut put = |bytes: &[u8]| {
+        let at = file.len() as u32;
+        file.extend_from_slice(bytes);
+        file.resize(file.len().next_multiple_of(2), 0);
+        at
+    };
+    let strip = put(&pixels);
+    let bits = put(&[8, 0, 8, 0, 8, 0, 8, 0]);
+    let make = put(b"A camera\0");
+    let taken = put(b"2024:05:06 07:08:09\0");
+    let described = put(xmp);
+    let directory = |entries: &[(u16, u16, u32, u32)]| {
+        let mut bytes = (entries.len() as u16).to_le_bytes().to_vec();
+        for (tag, kind, count, value) in entries {
+            bytes.extend(tag.to_le_bytes());
+            bytes.extend(kind.to_le_bytes());
+            bytes.extend(count.to_le_bytes());
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0; 4]);
+        bytes
+    };
+    let exif = put(&directory(&[(0x9003, 2, 20, taken)]));
+    let main = put(&directory(&[
+        (256, 4, 1, SIDE),
+        (257, 4, 1, SIDE),
+        (258, 3, 4, bits),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (271, 2, 9, make),
+        (273, 4, 1, strip),
+        (277, 3, 1, 4),
+        (278, 4, 1, SIDE),
+        (279, 4, 1, pixels.len() as u32),
+        (338, 3, 1, 2),
+        (700, 1, xmp.len() as u32, described),
+        (34665, 4, 1, exif),
+    ]));
+    file[4..8].copy_from_slice(&main.to_le_bytes());
+    file
+}
+
+#[test]
+fn a_picture_of_another_format_keeps_its_description_and_when_it_was_taken() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let source = dir.0.join("birthday.tif");
+    fs::write(&source, described_tiff()).unwrap();
+    let result = images::compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+    let made = fs::read(&result.temp).unwrap();
+    fs::remove_file(&result.temp).unwrap();
+
+    let holds = |text: &[u8]| made.windows(text.len()).any(|bytes| bytes == text);
+    assert_eq!(result.extension, "png");
+    assert!(holds(b"Grandma's birthday"));
+    assert!(holds(b"2024:05:06 07:08:09"));
+    assert!(holds(b"A camera"));
+    // The picture is already upright: nothing may turn it a second time.
+    assert!(holds(br#"tiff:Orientation="1""#));
+}

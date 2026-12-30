@@ -16,6 +16,7 @@ mod png;
 mod score;
 mod ssimulacra2;
 mod tiff;
+mod xmp;
 
 use std::ffi::OsString;
 use std::fs;
@@ -339,6 +340,7 @@ pub fn compress_prepared(
                         .exif
                         .iter()
                         .map(|tiff| (*b"eXIf", tiff.clone()))
+                        .chain(decoded.xmp.iter().map(|xmp| png::description(xmp)))
                         .collect(),
                     icc: decoded.icc.clone(),
                 };
@@ -358,7 +360,11 @@ pub fn compress_prepared(
             } else {
                 let input = job.scratch.file("decoded.ppm")?;
                 fs::write(&input, ppm(&decoded.reference)?)?;
-                let carried = Carried::from_parts(decoded.exif.as_deref(), decoded.icc.as_deref());
+                let carried = Carried::from_parts(
+                    decoded.exif.as_deref(),
+                    decoded.xmp.as_deref(),
+                    decoded.icc.as_deref(),
+                );
                 let expected = (decoded.reference.width, decoded.reference.height);
                 let bytes = job.make_jpeg(
                     &input,
@@ -393,6 +399,8 @@ struct Decoded {
     /// EXIF data as a TIFF structure, its orientation already "upright" when the pixels were
     /// turned.
     exif: Option<Vec<u8>>,
+    /// The description (XMP), its orientation "upright" too in that case.
+    xmp: Option<Vec<u8>>,
     icc: Option<Vec<u8>>,
 }
 
@@ -410,7 +418,11 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         .exif_metadata()
         .ok()
         .flatten()
-        .map(|raw| exif::strip_prefix(&raw).to_vec());
+        .map(|raw| exif::strip_prefix(&raw).to_vec())
+        // A TIFF is itself the structure EXIF data is kept in.
+        .or_else(|| exif::rewritten(data, usize::MAX));
+    let mut xmp = decoder.xmp_metadata().ok().flatten();
+    xmp.take_if(|xmp| xmp::is_gain_map(xmp));
     let orientation = decoder.orientation().ok();
     // The decoded picture and its turned copy, then its RGBA copy and the pixels kept.
     let (width, height) = decoder.dimensions();
@@ -424,6 +436,9 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         if let Some(tiff) = exif.as_mut() {
             exif::set_upright(tiff);
         }
+        if let Some(xmp) = xmp.as_mut() {
+            xmp::set_upright(xmp);
+        }
     }
     let rgba = picture.into_rgba8();
     let (width, height) = rgba.dimensions();
@@ -434,6 +449,7 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
     Ok(Decoded {
         reference: Reference::new(pixels, width, height),
         exif,
+        xmp,
         icc,
     })
 }
@@ -473,7 +489,7 @@ impl Job<'_> {
     }
 
     /// Reads a HEIC, HEIF or AVIF picture through FFmpeg, which turns it upright, and its EXIF
-    /// data and color profile from the file itself.
+    /// data, description and color profile from the file itself.
     fn decode_with_ffmpeg(&mut self, source: &Path, data: &[u8]) -> Result<Decoded, ImageError> {
         let info = heif::read(data);
         if info.hdr {
@@ -512,6 +528,13 @@ impl Job<'_> {
             exif::set_upright(&mut tiff);
             tiff
         });
+        decoded.xmp = info
+            .xmp
+            .filter(|xmp| !xmp::is_gain_map(xmp))
+            .map(|mut xmp| {
+                xmp::set_upright(&mut xmp);
+                xmp
+            });
         Ok(decoded)
     }
 

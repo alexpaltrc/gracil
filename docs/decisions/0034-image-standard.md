@@ -101,7 +101,11 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
     and location (EXIF), descriptions and captions (XMP, IPTC), the orientation and the color
     profile are carried over. jpegli keeps the color profile but not EXIF, XMP or IPTC, so Gracil
     copies them into the result itself. An image that Gracil turns upright itself (every format
-    but JPEG) has its EXIF orientation set to "upright", so viewers do not turn it a second time.
+    but JPEG) has its orientation set to "upright" in both EXIF and XMP, so viewers do not turn it a second
+    time. From HEIC, AVIF and WebP, EXIF and XMP are carried; from a TIFF, whose own directory is
+    where EXIF data lives, the entries that describe the picture are written anew, with its XMP.
+    EXIF data over the 64 KB a JPEG segment holds loses its thumbnail and its largest values
+    (usually the camera's private notes) and keeps the rest; an XMP packet over that is left out.
     The orientation must survive: jpegli keeps a photo's pixels as stored, so without it a photo taken upright would
     show sideways. A Display P3 photo stays Display P3 through its profile.
 

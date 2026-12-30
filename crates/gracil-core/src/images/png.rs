@@ -72,6 +72,12 @@ pub fn descriptive_chunks(data: &[u8]) -> Vec<([u8; 4], Vec<u8>)> {
         .collect()
 }
 
+/// A description (XMP) as the chunk that holds it.
+pub fn description(xmp: &[u8]) -> ([u8; 4], Vec<u8>) {
+    // Its name, then: not compressed, no language, no translated name.
+    (*b"iTXt", [b"XML:com.adobe.xmp\0\0\0\0\0", xmp].concat())
+}
+
 /// Options for the final files: oxipng's preset 4, keeping every chunk.
 pub fn options() -> Options {
     let mut options = Options::from_preset(4);

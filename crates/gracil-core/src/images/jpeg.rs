@@ -4,6 +4,10 @@
 //! location, orientation), its XMP data or its IPTC captions. Gracil copies those segments from
 //! the original into the result itself, right after the result's opening segments (ADR 0034).
 
+use std::borrow::Cow;
+
+use super::{exif, xmp};
+
 const SOI: u8 = 0xd8;
 const SOS: u8 = 0xda;
 const APP0: u8 = 0xe0;
@@ -66,7 +70,7 @@ impl Carried {
             .filter(|s| match s.marker {
                 APP1 => {
                     s.payload.starts_with(EXIF)
-                        || (s.payload.starts_with(XMP) && !contains(s.payload, b"hdrgm:"))
+                        || (s.payload.starts_with(XMP) && !xmp::is_gain_map(s.payload))
                 }
                 APP13 => true,
                 _ => false,
@@ -76,14 +80,26 @@ impl Carried {
         Self { segments }
     }
 
-    /// EXIF data (a TIFF structure) and an ICC profile from a picture of another format.
-    pub fn from_parts(exif: Option<&[u8]>, icc: Option<&[u8]>) -> Self {
+    /// EXIF data (a TIFF structure), XMP data and an ICC profile from a picture of another format.
+    /// EXIF data too large for a JPEG keeps what fits of it.
+    pub fn from_parts(exif: Option<&[u8]>, xmp: Option<&[u8]>, icc: Option<&[u8]>) -> Self {
+        const ROOM: usize = MAX_SEGMENT - 2;
         let mut segments = Vec::new();
         if let Some(tiff) = exif {
-            let payload = [EXIF, tiff].concat();
-            if payload.len() + 2 <= MAX_SEGMENT {
-                segments.push(encode(APP1, &payload));
+            let room = ROOM - EXIF.len();
+            let fitting = if tiff.len() <= room {
+                Some(Cow::Borrowed(tiff))
+            } else {
+                exif::rewritten(tiff, room).map(Cow::Owned)
+            };
+            if let Some(tiff) = fitting {
+                segments.push(encode(APP1, &[EXIF, &tiff].concat()));
             }
+        }
+        if let Some(xmp) = xmp
+            && XMP.len() + xmp.len() <= ROOM
+        {
+            segments.push(encode(APP1, &[XMP, xmp].concat()));
         }
         if let Some(icc) = icc {
             segments.extend(icc_segments(icc));
@@ -170,7 +186,7 @@ fn icc_segments(icc: &[u8]) -> Vec<Vec<u8>> {
 
 /// The EXIF data in a JPEG, as a TIFF structure.
 #[cfg(test)]
-pub fn exif(data: &[u8]) -> Option<&[u8]> {
+pub fn exif_of(data: &[u8]) -> Option<&[u8]> {
     segments(data)?
         .into_iter()
         .find(|s| s.marker == APP1 && s.payload.starts_with(EXIF))
@@ -184,10 +200,6 @@ pub fn has_icc(data: &[u8]) -> bool {
         .unwrap_or_default()
         .iter()
         .any(|s| s.marker == APP2 && s.payload.starts_with(ICC))
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 #[cfg(test)]
@@ -218,7 +230,7 @@ mod tests {
         let carried = Carried::from_jpeg(&original);
         let out = carried.insert_into(&result).unwrap();
         assert_eq!(out, jpeg(&[jfif(), exif, xmp, iptc, icc]));
-        assert_eq!(super::exif(&out), Some(&b"MM\0*"[..]));
+        assert_eq!(exif_of(&out), Some(&b"MM\0*"[..]));
         assert!(has_icc(&out));
     }
 
@@ -231,12 +243,23 @@ mod tests {
 
     #[test]
     fn inserts_right_after_the_start_without_jfif() {
-        let carried = Carried::from_parts(Some(b"II*\0"), None);
+        let carried = Carried::from_parts(Some(b"II*\0"), None, None);
         let dqt = encode(0xdb, &[0; 65]);
         let out = carried
             .insert_into(&jpeg(std::slice::from_ref(&dqt)))
             .unwrap();
         assert_eq!(out, jpeg(&[encode(APP1, b"Exif\0\0II*\0"), dqt]));
+    }
+
+    #[test]
+    fn carries_the_description_of_another_format() {
+        let carried = Carried::from_parts(None, Some(b"<x/>"), None);
+        let out = carried.insert_into(&jpeg(&[jfif()])).unwrap();
+        let xmp = encode(APP1, &[XMP, b"<x/>"].concat());
+        assert_eq!(out, jpeg(&[jfif(), xmp]));
+        // One that no segment can hold is left out, and the rest still goes.
+        let carried = Carried::from_parts(None, Some(&[b' '; 70_000]), Some(b"profile"));
+        assert_eq!(carried.segments.len(), 1);
     }
 
     #[test]
@@ -253,6 +276,6 @@ mod tests {
     #[test]
     fn not_a_jpeg_is_refused() {
         assert_eq!(Carried::default().insert_into(b"PNG"), None);
-        assert_eq!(exif(b""), None);
+        assert_eq!(exif_of(b""), None);
     }
 }

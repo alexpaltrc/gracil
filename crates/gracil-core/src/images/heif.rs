@@ -1,16 +1,18 @@
-//! Reading what a HEIC, HEIF or AVIF photo says about itself: its EXIF data, its color profile,
+//! Reading what a HEIC, HEIF or AVIF photo says about itself: its EXIF and XMP data, its color profile,
 //! whether its main picture is stored as true HDR and whether it has transparency.
 //!
-//! FFmpeg decodes these pictures but leaves the EXIF data and the color profile behind, so Gracil
+//! FFmpeg decodes these pictures but leaves that data and the color profile behind, so Gracil
 //! reads them from the file's boxes itself (ISO/IEC 23008-12): the primary item (`pitm`), its
-//! properties (`ipco`, `ipma`), the EXIF item that describes it (`iinf`, `iref` `cdsc`) and where
-//! that item's bytes are (`iloc`). Anything unexpected simply leaves a field empty.
+//! properties (`ipco`, `ipma`), the EXIF and XMP items that describe it (`iinf`, `iref` `cdsc`) and where
+//! their bytes are (`iloc`). Anything unexpected simply leaves a field empty.
 
 /// What was found. Every field is optional: a photo without any of it is still compressed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct HeifInfo {
     /// The EXIF data as a TIFF structure, without the `Exif\0\0` prefix.
     pub exif: Option<Vec<u8>>,
+    /// The description of the primary picture, as an XMP packet.
+    pub xmp: Option<Vec<u8>>,
     /// The ICC color profile of the primary picture.
     pub icc: Option<Vec<u8>>,
     /// The primary picture is stored as PQ or HLG (true HDR).
@@ -111,27 +113,36 @@ pub fn read(data: &[u8]) -> HeifInfo {
         }
     }
 
-    // The EXIF item describing the primary picture, or the only one there is.
+    // The item among `candidates` that describes the primary picture.
+    let describing = |candidates: &[u32]| {
+        candidates.iter().copied().find(|id| {
+            references
+                .iter()
+                .any(|(from, to)| from == id && Some(*to) == primary)
+        })
+    };
+    let content = |item: u32| {
+        let location = locations.iter().find(|l| l.item == item)?;
+        location.bytes(data, idat)
+    };
     let exif_items: Vec<u32> = items
         .iter()
         .filter(|(_, kind)| kind == b"Exif")
         .map(|(id, _)| *id)
         .collect();
-    let exif_item = exif_items
-        .iter()
-        .copied()
-        .find(|id| {
-            references
-                .iter()
-                .any(|(from, to)| from == id && Some(*to) == primary)
-        })
+    let xmp_items: Vec<u32> = children()
+        .find(|b| &b.kind == b"iinf")
+        .map(|b| read_xmp_items(b.body))
+        .unwrap_or_default();
+    // A lone one may describe another picture, such as a gain map: it has to be the primary's.
+    info.xmp = describing(&xmp_items).and_then(content);
+    // The only EXIF data there is speaks of the photo, whatever it says it describes.
+    info.exif = describing(&exif_items)
         .or(match exif_items.as_slice() {
             [only] => Some(*only),
             _ => None,
-        });
-    info.exif = exif_item
-        .and_then(|id| locations.iter().find(|l| l.item == id))
-        .and_then(|location| location.bytes(data, idat))
+        })
+        .and_then(content)
         .and_then(|payload| {
             // A 4-byte offset to the TIFF header, then the data (often starting with "Exif\0\0").
             let offset = be32(&payload, 0)? as usize;
@@ -185,6 +196,28 @@ fn read_iinf(body: &[u8]) -> Vec<(u32, [u8; 4])> {
                 3 => Some((be32(body, 4)?, body.get(10..14)?.try_into().ok()?)),
                 _ => None,
             }
+        })
+        .collect()
+}
+
+/// The items holding an XMP packet: those of type `mime` whose content is `application/rdf+xml`.
+fn read_xmp_items(body: &[u8]) -> Vec<u32> {
+    let start = if body.first() == Some(&0) { 6 } else { 8 };
+    boxes(body.get(start..).unwrap_or_default())
+        .filter(|b| &b.kind == b"infe")
+        .filter_map(|infe| {
+            let body = infe.body;
+            let (item, kind_at) = match body.first()? {
+                2 => (u32::from(be16(body, 4)?), 8),
+                3 => (be32(body, 4)?, 10),
+                _ => return None,
+            };
+            // The type, then the item's name and what it contains, each ended by a NUL.
+            let mut texts = body
+                .get(kind_at..)?
+                .strip_prefix(b"mime")?
+                .split(|&byte| byte == 0);
+            (texts.nth(1)? == b"application/rdf+xml").then_some(item)
         })
         .collect()
 }
@@ -400,7 +433,10 @@ mod tests {
         boxed(kind, &with_header)
     }
 
-    /// A minimal HEIF file: item 1 is the picture, item 2 its EXIF data, kept in `idat`.
+    const XMP: &[u8] = b"<x:xmpmeta/>";
+
+    /// A minimal HEIF file: item 1 is the picture, items 2 and 4 its EXIF and XMP data,
+    /// kept in `idat`.
     fn sample(transfer: u16) -> Vec<u8> {
         sample_with(transfer, None)
     }
@@ -420,19 +456,24 @@ mod tests {
             body.push(0);
             full(b"infe", 2, &body)
         };
-        let count: u16 = if aux.is_some() { 3 } else { 2 };
+        let count: u16 = if aux.is_some() { 4 } else { 3 };
         let mut iinf_body = count.to_be_bytes().to_vec();
         iinf_body.extend(infe(1, b"hvc1"));
         iinf_body.extend(infe(2, b"Exif"));
         if aux.is_some() {
             iinf_body.extend(infe(3, b"hvc1"));
         }
+        let mut xmp_item = 4u16.to_be_bytes().to_vec();
+        xmp_item.extend_from_slice(b"\0\0mime\0application/rdf+xml\0");
+        iinf_body.extend(full(b"infe", 2, &xmp_item));
         let iinf = full(b"iinf", 0, &iinf_body);
 
         let mut cdsc = 2u16.to_be_bytes().to_vec();
         cdsc.extend_from_slice(&1u16.to_be_bytes());
         cdsc.extend_from_slice(&1u16.to_be_bytes());
         let mut references = boxed(b"cdsc", &cdsc);
+        cdsc[1] = 4;
+        references.extend(boxed(b"cdsc", &cdsc));
         if aux.is_some() {
             let mut auxl = 3u16.to_be_bytes().to_vec();
             auxl.extend_from_slice(&1u16.to_be_bytes());
@@ -441,17 +482,19 @@ mod tests {
         }
         let iref = full(b"iref", 0, &references);
 
-        // version 1, offset 4 bytes, length 4 bytes, base 0, index 0; one item in idat.
+        // version 1, offset 4 bytes, length 4 bytes, base 0, index 0; two items in idat.
         let mut iloc_body = vec![0x44, 0x00];
-        iloc_body.extend_from_slice(&1u16.to_be_bytes());
         iloc_body.extend_from_slice(&2u16.to_be_bytes());
-        iloc_body.extend_from_slice(&1u16.to_be_bytes()); // construction method 1
-        iloc_body.extend_from_slice(&0u16.to_be_bytes());
-        iloc_body.extend_from_slice(&1u16.to_be_bytes());
-        iloc_body.extend_from_slice(&0u32.to_be_bytes());
-        iloc_body.extend_from_slice(&(exif.len() as u32).to_be_bytes());
+        for (item, offset, length) in [(2u16, 0, exif.len()), (4, exif.len(), XMP.len())] {
+            iloc_body.extend_from_slice(&item.to_be_bytes());
+            iloc_body.extend_from_slice(&1u16.to_be_bytes()); // construction method 1
+            iloc_body.extend_from_slice(&0u16.to_be_bytes());
+            iloc_body.extend_from_slice(&1u16.to_be_bytes());
+            iloc_body.extend_from_slice(&(offset as u32).to_be_bytes());
+            iloc_body.extend_from_slice(&(length as u32).to_be_bytes());
+        }
         let iloc = full(b"iloc", 1, &iloc_body);
-        let idat = boxed(b"idat", &exif);
+        let idat = boxed(b"idat", &[&exif[..], XMP].concat());
 
         let mut prof = b"prof".to_vec();
         prof.extend_from_slice(b"an icc profile");
@@ -486,9 +529,10 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_primary_pictures_exif_and_profile() {
+    fn finds_the_primary_pictures_exif_xmp_and_profile() {
         let info = read(&sample(1));
         assert_eq!(info.exif.as_deref(), Some(&b"MM\0\x2a\0\0\0\x08\0\0"[..]));
+        assert_eq!(info.xmp.as_deref(), Some(XMP));
         assert_eq!(info.icc.as_deref(), Some(&b"an icc profile"[..]));
         assert!(!info.hdr);
         assert_eq!(info.alpha, None);
