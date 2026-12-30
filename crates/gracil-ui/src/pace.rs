@@ -319,6 +319,8 @@ pub struct Breath {
     /// Resting: everything being worked on is frozen for a moment, or, while the computer
     /// sleeps or its battery is very low, for longer.
     pub resting: bool,
+    /// This rest is one of the short ones that go with working warm, so the work counts as going on.
+    pub short: bool,
     /// The person isn't using the computer.
     pub idle: bool,
     /// The computer runs on its battery, or Windows is saving energy (ADR 0049).
@@ -518,6 +520,7 @@ pub fn watch(changed: impl Fn(Breath) + Send + 'static) {
                 breath = Breath {
                     warm: work < 1.0,
                     resting: false,
+                    short: false,
                     idle,
                     saving_energy: power.saving_energy,
                     has_battery: power.has_battery,
@@ -535,6 +538,7 @@ pub fn watch(changed: impl Fn(Breath) + Send + 'static) {
                 if rest >= SHORTEST_REST {
                     tell(Breath {
                         resting: true,
+                        short: true,
                         ..breath
                     });
                     wait(rest);

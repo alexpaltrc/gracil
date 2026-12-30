@@ -26,7 +26,8 @@ dialogs, nothing that moves, nothing alarming.
    only once the estimate is 30 minutes or more). Otherwise it holds.
 4. **When it shows.** Only once at least three files of the round are done, the pace of every kind
    with work left has been measured three times, and more than two minutes are left. Hidden while
-   paused, while resting (warm, just woken, very low battery), while a low battery holds the work,
+   paused, while resting (just woken, very low battery; not the short rests of working warm,
+   which come every few seconds and are part of the pace), while a low battery holds the work,
    while folders are still being looked through, and before the pace is known. Once hidden near
    the end, it comes back only with five minutes or more left. A new round of work starts afresh.
 5. **Worked out from the work, not the count.** Each file weighs its size in bytes, read with the
@@ -35,7 +36,7 @@ dialogs, nothing that moves, nothing alarming.
    about once, for what it is and its size, where it was asked twice before). Videos and images each have their own pace, in
    bytes a second, measured every 10 seconds of work from what the round has done, the files being
    compressed counted partway by their progress, and smoothed (each new measure counts a fifth).
-   Time paused, resting or waiting for the battery isn't measured. Since one video compresses while
+   Time paused, resting (as in 4) or waiting for the battery isn't measured. Since one video compresses while
    the next gets ready and images go beside it (ADR 0040), the kinds are worked on side by side: the
    time left is the longer of the two. Measuring the pace over the whole time a kind is under way
    takes in getting the next video ready alongside, images sharing the computer, and pauses for

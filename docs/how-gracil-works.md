@@ -167,7 +167,7 @@ left**).
   you add a lot more files, so it never creeps up a minute at a time.
 - It shows once at least three files are done and Gracil has watched the work for about half a
   minute, so it knows its pace. It isn't shown while you have paused, while Gracil rests because
-  the computer is warm or has just woken up, while it waits for a laptop to be plugged in, while
+  the computer has just woken up, while it waits for a laptop to be plugged in, while
   folders are still being looked through (more files may come), or once only a couple of minutes
   are left.
 - Gracil goes by how much there is to compress, not by how many files: a large video counts for

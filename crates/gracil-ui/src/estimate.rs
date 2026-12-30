@@ -119,7 +119,8 @@ pub struct Reading {
     pub work: [Work; 2],
     /// Files done in the round.
     pub files_done: usize,
-    /// Work is going on: not paused, not resting, not waiting for the laptop to be plugged in.
+    /// Work is going on: not paused, not resting beyond the short rests of working warm, not
+    /// waiting for the laptop to be plugged in.
     pub working: bool,
     /// More files may still come, as folders are looked through.
     pub gathering: bool,
