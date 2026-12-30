@@ -459,6 +459,10 @@ you drop onto the window is tried too: Gracil never turns a video away just beca
 unusual. A still picture of a kind Gracil doesn't read (such as TGA, PSD or JPEG 2000) isn't made
 into a video: Gracil says there is no video in it.
 
+A video with a transparent background, made to be placed over another in an editing app, is left as
+it is: MP4 would turn that background solid. Gracil looks at the picture itself, so a video that
+could have been transparent but isn't is compressed like any other.
+
 A few things only some formats can hold don't fit in MP4, so they are left out and the video is
 kept:
 

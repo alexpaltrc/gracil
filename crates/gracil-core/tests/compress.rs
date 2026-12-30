@@ -287,6 +287,72 @@ fn files_without_video_are_reported() {
     assert!(leftovers(&dir.0).is_empty());
 }
 
+/// Makes a video of a few drawings, solid or half transparent.
+fn make_drawing(engine: &Engine, output: &Path, alpha: u8, args: &[&str]) {
+    let picture = format!("testsrc2=s=320x240:r=10:d=2:alpha={alpha},format=rgba");
+    let status = Command::new(engine.toolchain.ffmpeg_path())
+        .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i", &picture])
+        .args(args)
+        .arg(output)
+        .status()
+        .unwrap();
+    assert!(status.success(), "could not create {}", output.display());
+}
+
+#[test]
+fn a_transparent_video_is_left_alone() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let kinds: [(&str, &[&str]); 5] = [
+        ("animation.mov", &["-c:v", "qtrle", "-pix_fmt", "argb"]),
+        (
+            "prores.mov",
+            &["-c:v", "prores_ks", "-pix_fmt", "yuva444p10le"],
+        ),
+        ("vp9.webm", &["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p"]),
+        (
+            "vp8.webm",
+            &[
+                "-c:v",
+                "libvpx",
+                "-auto-alt-ref",
+                "0",
+                "-pix_fmt",
+                "yuva420p",
+            ],
+        ),
+        ("hevc.mov", &["-c:v", "libx265", "-pix_fmt", "yuva420p"]),
+    ];
+    for (name, args) in kinds {
+        let source = dir.0.join(name);
+        make_drawing(&engine, &source, 100, args);
+        let result = compress(&engine, &source, &JobControl::default(), &mut |_| {});
+        assert!(
+            matches!(result, Err(CompressError::Transparent)),
+            "{name}: {result:?}"
+        );
+        assert!(leftovers(&dir.0).is_empty());
+    }
+}
+
+#[test]
+fn a_solid_video_that_could_be_transparent_is_compressed() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    for (name, args) in [
+        ("recording.mov", ["-c:v", "qtrle", "-pix_fmt", "argb"]),
+        ("web.webm", ["-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p"]),
+    ] {
+        let source = dir.0.join(name);
+        make_drawing(&engine, &source, 255, &args);
+        let result = compress(&engine, &source, &JobControl::default(), &mut |_| {});
+        assert!(
+            matches!(result, Ok(_) | Err(CompressError::AsSmallAsItGets)),
+            "{name}: {result:?}"
+        );
+    }
+}
+
 /// Every tag and side-data field FFprobe reports, as `key=value` lines.
 fn ffprobe_entries(engine: &Engine, path: &Path) -> String {
     let ffprobe = engine.toolchain.ffmpeg_path().with_file_name("ffprobe.exe");

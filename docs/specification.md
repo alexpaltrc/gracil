@@ -598,7 +598,7 @@ human-readable explanation without muxer terminology.
 
 # 45. Containers
 
-Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2). Every output is an MP4,
+Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2), except one with a transparent background (ADR 0098). Every output is an MP4,
 whatever the source format, carrying HEVC video and audio plus whatever metadata and additional
 streams MP4 can hold (ADR 0012). Replacing a video from another format puts the `.mp4` in its
 place, with the same stem.
@@ -1057,6 +1057,9 @@ These are the extensions offered by the file picker and File Explorer's menu
 handed to FFmpeg as a video and tried, never rejected up front (§2). When what follows the last
 dot is only a number or holds a space, it is part of the name and is kept: `Meeting 12.05` becomes
 `Meeting 12.05.mp4`.
+
+A video whose picture lets what is behind it show is left as it is, because the result couldn't
+keep that (ADR 0098).
 
 # 77.3 Asked for after the plan
 

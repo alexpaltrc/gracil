@@ -30,6 +30,8 @@ use crate::hints;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     NoVideo,
+    /// A video with a transparent background, which the result couldn't keep (ADR 0098).
+    Transparent,
     Unreadable,
     CouldNotCompress,
     NotSmaller,
@@ -727,6 +729,7 @@ fn video_outcome(
             warn!(error = %e, "compression failed");
             Outcome::Failed(match e {
                 CompressError::NoVideo => Failure::NoVideo,
+                CompressError::Transparent => Failure::Transparent,
                 CompressError::Probe(_) => Failure::Unreadable,
                 CompressError::Io(_) => Failure::CouldNotSave,
                 CompressError::Failed(_)
@@ -1082,6 +1085,7 @@ mod tests {
             Failure::Changed,
             Failure::Animated,
             Failure::Hdr,
+            Failure::Transparent,
         ] {
             assert!(!Outcome::Failed(failure).can_retry(), "{failure:?}");
         }

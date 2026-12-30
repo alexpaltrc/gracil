@@ -41,6 +41,8 @@ pub struct Stream {
     /// How a picture's pixels are stored, by FFmpeg's name (`yuv420p`, `yuv420p10le`), when
     /// the file says.
     pub pixel_format: Option<String>,
+    /// The picture can hold transparency, whether or not it has any (ADR 0098).
+    pub has_alpha: bool,
     /// FFmpeg knows the codec but can't decode it, such as the spatial audio iPhones record
     /// (`apple_apac`). Set by [`crate::capabilities::Decoders::mark`].
     pub undecodable: bool,
@@ -177,6 +179,8 @@ struct RawStream {
     width: Option<u32>,
     height: Option<u32>,
     pix_fmt: Option<String>,
+    #[serde(default)]
+    view_ids_available: String,
     start_time: Option<String>,
     duration: Option<String>,
     #[serde(default)]
@@ -186,6 +190,22 @@ struct RawStream {
 }
 
 impl RawStream {
+    /// Whether the picture can hold transparency. WebM and HEVC keep it apart from the picture, so
+    /// its format doesn't tell: WebM says so in a tag, and HEVC has a second layer for the same
+    /// view, unlike the second eye of a video in 3D.
+    fn has_alpha(&self) -> bool {
+        let format = self.pix_fmt.as_deref().unwrap_or_default();
+        let tagged = self
+            .tags
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("alpha_mode") && value == "1");
+        let mut views: Vec<_> = self.view_ids_available.split(',').collect();
+        let layers = views.len();
+        views.sort_unstable();
+        views.dedup();
+        format_has_alpha(format) || tagged || views.len() < layers
+    }
+
     /// The second it ends at, when the file tells. Never earlier than it really does: Matroska
     /// files count its length from its own start or from the file's, depending on what wrote them.
     fn end(&self) -> Option<f64> {
@@ -198,6 +218,15 @@ impl RawStream {
         })?;
         Some(seconds(self.start_time.as_deref()).unwrap_or(0.0) + lasts)
     }
+}
+
+/// Whether FFmpeg's pixel format `name` has room for transparency.
+fn format_has_alpha(name: &str) -> bool {
+    const STARTS: [&str; 12] = [
+        "yuva", "ya8", "ya16", "yaf", "gbrap", "rgba", "bgra", "argb", "abgr", "ayuv", "vuya",
+        "uyva",
+    ];
+    name == "pal8" || STARTS.iter().any(|start| name.starts_with(start))
 }
 
 fn seconds(text: Option<&str>) -> Option<f64> {
@@ -235,6 +264,7 @@ fn parse(json: &[u8]) -> Result<MediaInfo, ProbeError> {
         .streams
         .into_iter()
         .map(|s| Stream {
+            has_alpha: s.has_alpha(),
             index: s.index,
             kind: match s.codec_type.as_str() {
                 "video" => StreamKind::Video,
@@ -273,6 +303,35 @@ fn is_still_picture(format_name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_which_pictures_can_be_transparent() {
+        let has_alpha = |stream: &str| {
+            let json = format!(r#"{{"streams": [{{"index": 0, {stream}}}]}}"#);
+            parse(json.as_bytes()).unwrap().streams[0].has_alpha
+        };
+        for yes in [
+            r#""pix_fmt": "yuva444p12le""#,
+            r#""pix_fmt": "argb""#,
+            r#""pix_fmt": "gbrap10le""#,
+            r#""pix_fmt": "yuv420p", "tags": {"alpha_mode": "1"}"#,
+            r#""pix_fmt": "yuv420p", "view_ids_available": "0,0""#,
+        ] {
+            assert!(has_alpha(yes), "{yes}");
+        }
+        for no in [
+            r#""pix_fmt": "yuv420p""#,
+            r#""pix_fmt": "yuv420p", "view_ids_available": """#,
+            // A video in 3D: one view for each eye.
+            r#""pix_fmt": "yuv420p", "view_ids_available": "0,1""#,
+            r#""pix_fmt": "yuv420p", "tags": {"alpha_mode": "0"}"#,
+            r#""pix_fmt": "bgr0""#,
+            r#""pix_fmt": "gbrp""#,
+            r#""codec_name": "aac""#,
+        ] {
+            assert!(!has_alpha(no), "{no}");
+        }
+    }
 
     #[test]
     fn parses_streams_duration_and_tags() {

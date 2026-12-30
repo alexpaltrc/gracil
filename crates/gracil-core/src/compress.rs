@@ -21,6 +21,7 @@ use crate::progress::fraction;
 use crate::search::{self, Found};
 use crate::share;
 use crate::toolchain::{self, Resolved, Toolchain};
+use crate::transparency;
 
 /// A ready FFmpeg and what it can do on this computer, and jpegli for photos. Built once per
 /// process.
@@ -88,6 +89,9 @@ pub enum CompressError {
     Probe(#[from] ProbeError),
     #[error("the file has no video")]
     NoVideo,
+    /// What is behind shows through it, and the result couldn't keep that (ADR 0098).
+    #[error("the video has a transparent background")]
+    Transparent,
     #[error("could not create the temporary file")]
     Io(#[from] io::Error),
     #[error("cancelled")]
@@ -139,6 +143,11 @@ pub fn prepare(
     on_update(Update {
         fraction: fraction(Duration::ZERO, info.duration),
     });
+    match transparency::is_transparent(&engine.toolchain, source, &info, control) {
+        None => return Err(CompressError::Cancelled),
+        Some(true) => return Err(CompressError::Transparent),
+        Some(false) => {}
+    }
     let capabilities = engine.capabilities;
     let found = match plan::attempts_for(capabilities, &info).first() {
         None => Found::Fallback,

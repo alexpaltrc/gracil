@@ -156,6 +156,7 @@ pub struct Text {
 
 struct Failures {
     no_video: &'static str,
+    transparent: &'static str,
     unreadable: &'static str,
     could_not_compress: &'static str,
     not_smaller: &'static str,
@@ -357,6 +358,7 @@ impl Text {
         let failures = &self.failures;
         match failure {
             Failure::NoVideo => failures.no_video,
+            Failure::Transparent => failures.transparent,
             Failure::Unreadable => failures.unreadable,
             Failure::CouldNotCompress => failures.could_not_compress,
             Failure::NotSmaller => failures.not_smaller,
@@ -537,6 +539,7 @@ static ENGLISH: Text = Text {
     },
     failures: Failures {
         no_video: "Add a file that contains video.",
+        transparent: "This video has a transparent background that the compressed file couldn't keep, so it was left as it is",
         unreadable: "Check that the file opens in another app, then retry.",
         could_not_compress: "The original is intact. Try again.",
         not_smaller: "This file couldn't be made smaller than the original, so it was left as it is",
@@ -726,6 +729,7 @@ static SPANISH: Text = Text {
     },
     failures: Failures {
         no_video: "Agrega un archivo que contenga video.",
+        transparent: "Este video tiene un fondo transparente que el archivo comprimido no podría conservar, así que se dejó como está",
         unreadable: "Comprueba que el archivo abre en otra app y vuelve a intentarlo.",
         could_not_compress: "El original sigue intacto. Vuelve a intentarlo.",
         not_smaller: "Este archivo no se pudo hacer más pequeño que el original, así que se dejó como está",
