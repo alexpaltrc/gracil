@@ -9,13 +9,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::leftovers;
-use crate::naming::save_as_new_candidate;
+use crate::naming::{save_as_new_candidate, with_extension};
 use tracing::warn;
 
 /// Moves the validated `temp` file next to `source` as `Gracil-<name>.<extension>`, never
 /// overwriting anything. Returns the final path.
 pub fn save_as_new(temp: &Path, source: &Path, extension: &OsStr) -> io::Result<PathBuf> {
-    let named_like = source.with_extension(extension);
+    let named_like = with_extension(source, extension);
     for attempt in 1..=u32::MAX {
         let candidate = save_as_new_candidate(&named_like, attempt);
         if candidate.try_exists()? {
@@ -66,7 +66,7 @@ pub fn replace_original(
     extension: &OsStr,
     swap: Swap,
 ) -> io::Result<PathBuf> {
-    let target = source.with_extension(extension);
+    let target = with_extension(source, extension);
     let times = replaced_times(&fs::metadata(source)?);
 
     if target == source {

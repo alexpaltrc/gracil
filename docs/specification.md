@@ -1054,7 +1054,9 @@ What Gracil reads, and what it writes (ADR 0012):
 
 These are the extensions offered by the file picker and File Explorer's menu
 (`media::VIDEO_EXTENSIONS`). Any other file dropped on the window that is not a known image is
-handed to FFmpeg as a video and tried, never rejected up front (§2).
+handed to FFmpeg as a video and tried, never rejected up front (§2). When what follows the last
+dot is only a number or holds a space, it is part of the name and is kept: `Meeting 12.05` becomes
+`Meeting 12.05.mp4`.
 
 # 77.3 Asked for after the plan
 

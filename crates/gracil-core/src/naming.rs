@@ -40,6 +40,25 @@ pub fn save_as_new_candidate(source: &Path, attempt: u32) -> PathBuf {
     source.with_file_name(name)
 }
 
+/// `source` with `extension` in place of its own, or after its whole name when what follows the
+/// last dot is part of the name: `Meeting 12.05` becomes `Meeting 12.05.mp4`.
+pub(crate) fn with_extension(source: &Path, extension: &OsStr) -> PathBuf {
+    /// Raw video, the only files whose extension is a number.
+    const NUMBERED: [&str; 4] = ["261", "263", "264", "265"];
+    let part_of_name = source
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|end| {
+            end.contains(char::is_whitespace)
+                || (end.chars().all(|c| c.is_ascii_digit()) && !NUMBERED.contains(&end))
+        });
+    if part_of_name {
+        source.with_added_extension(extension)
+    } else {
+        source.with_extension(extension)
+    }
+}
+
 /// `name`, shortened at the end if need be so that `room` more UTF-16 units still fit in one
 /// name (ADR 0064). Never cuts a character in two; everything kept is kept exactly.
 pub(crate) fn shortened(name: &OsStr, room: usize) -> OsString {
@@ -87,6 +106,23 @@ mod tests {
 
     fn name_of(path: &Path) -> &str {
         path.file_name().and_then(|n| n.to_str()).unwrap()
+    }
+
+    #[test]
+    fn only_a_real_extension_gives_way_to_the_new_one() {
+        for (name, expected) in [
+            ("Clip.mov", "Clip.mp4"),
+            ("Clip", "Clip.mp4"),
+            ("Clip.xyz", "Clip.mp4"),
+            ("Clip.3gp", "Clip.mp4"),
+            ("Clip.264", "Clip.mp4"),
+            ("trip.2024.07.mkv", "trip.2024.07.mp4"),
+            ("Reunión 12.05", "Reunión 12.05.mp4"),
+            ("1. First day", "1. First day.mp4"),
+        ] {
+            let named = with_extension(Path::new(name), OsStr::new("mp4"));
+            assert_eq!(named, Path::new(expected), "{name}");
+        }
     }
 
     #[test]
