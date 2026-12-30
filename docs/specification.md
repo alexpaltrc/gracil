@@ -598,10 +598,10 @@ human-readable explanation without muxer terminology.
 
 # 45. Containers
 
-Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2), except one with a transparent background (ADR 0098). Every output is an MP4,
-whatever the source format, carrying HEVC video and audio plus whatever metadata and additional
-streams MP4 can hold (ADR 0012). Replacing a video from another format puts the `.mp4` in its
-place, with the same stem.
+Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2), except one with a
+transparent background (ADR 0098). Every output is an MP4, whatever the source format, carrying
+HEVC video and audio plus whatever metadata and additional streams MP4 can hold (ADR 0012).
+Replacing a video from another format puts the `.mp4` in its place, with the same stem.
 
 # 46. Progress
 
