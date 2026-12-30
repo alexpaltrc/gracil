@@ -906,12 +906,7 @@ impl Search<'_> {
     /// Runs one sample once, with `threads` for the quality measure, or only encoded, without
     /// measuring its quality, when `None`.
     fn run(&self, start: Duration, level: u8, threads: Option<usize>) -> Run {
-        // Measuring above 4K can go much longer between words on a slow computer (ADR 0064).
-        let patience = if standard::measured_size(self.picture).is_some() {
-            encode::PATIENCE_ABOVE_4K
-        } else {
-            encode::PATIENCE
-        };
+        let patience = encode::patience_for(self.picture);
         let mut frame_sizes = Vec::with_capacity(256);
         let (outcome, log) = encode::run_ffmpeg_patient(
             self.toolchain,

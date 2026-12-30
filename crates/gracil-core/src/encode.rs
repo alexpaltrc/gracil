@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 use crate::plan::EncodePlan;
 use crate::progress::{Progress, ProgressParser};
 use crate::share;
+use crate::standard;
 use crate::toolchain::Toolchain;
 
 /// Suspends (`true`) or resumes (`false`) a process by id. Provided by the Windows layer; a
@@ -144,12 +145,22 @@ pub enum EncodeOutcome {
 const ERROR_TAIL: usize = 4096;
 
 /// How long a tool may go without a word, while it is meant to be working, before it is taken as
-/// stuck and stopped (ADR 0064). FFmpeg reports progress about twice a second.
-pub(crate) const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// stuck and stopped (ADR 0064). FFmpeg reports its progress about twice a second, which counts
+/// only while something in it moves.
+const PATIENCE: Duration = Duration::from_secs(5 * 60);
 
-/// The patience for measuring the quality of a video above 4K, whose samples can go far longer
-/// between words on a slow computer.
-pub(crate) const PATIENCE_ABOVE_4K: Duration = Duration::from_secs(10 * 60);
+/// The patience for a video above 4K, whose samples, or first compressed frame, can take far
+/// longer on a slow computer.
+const PATIENCE_ABOVE_4K: Duration = Duration::from_secs(10 * 60);
+
+/// How long a tool working on a video of `picture` may stay silent.
+pub(crate) fn patience_for(picture: Option<(u32, u32)>) -> Duration {
+    if standard::measured_size(picture).is_some() {
+        PATIENCE_ABOVE_4K
+    } else {
+        PATIENCE
+    }
+}
 
 /// How long after the computer wakes a tool's silence still doesn't count: its drives, network
 /// and graphics card may take that long to come back (ADR 0063).
@@ -164,7 +175,8 @@ pub fn run(
 ) -> EncodeOutcome {
     let mut parser = ProgressParser::default();
     let mut made_progress = false;
-    let (outcome, _) = run_ffmpeg(toolchain, plan.args(), control, &mut |line| {
+    let patience = patience_for(plan.picture);
+    let (outcome, _) = run_ffmpeg_patient(toolchain, plan.args(), control, patience, &mut |line| {
         if let Some(progress) = parser.feed(line) {
             made_progress |= !progress.position.is_zero();
             on_progress(progress);
@@ -213,7 +225,7 @@ pub(crate) fn run_program(
     run_program_patient(command, args, control, PATIENCE, on_line)
 }
 
-/// [`run_program`], stopping the program if it says nothing for `patience` while it is meant to
+/// [`run_program`], stopping the program if it says nothing new for `patience` while it is meant to
 /// be working. Time paused, resting or asleep doesn't count.
 pub(crate) fn run_program_patient(
     mut command: Command,
@@ -271,7 +283,8 @@ pub(crate) fn run_program_patient(
         token
     };
 
-    // Anything the tool says, on either output, counts as a sign of life.
+    // Anything the tool says, on either output, counts as a sign of life, except a report of
+    // progress that hasn't moved.
     let watch = Arc::new(Watch::new());
     let (finished, done) = mpsc::channel::<()>();
     let watchdog = {
@@ -293,9 +306,14 @@ pub(crate) fn run_program_patient(
     // stop the reading, or the tool would block on a full pipe.
     let mut stdout = BufReader::new(stdout);
     let mut bytes = Vec::new();
+    let mut reported = Reported::default();
     while matches!(stdout.read_until(b'\n', &mut bytes), Ok(read) if read > 0) {
-        watch.heard();
-        on_line(String::from_utf8_lossy(&bytes).trim_end_matches(['\r', '\n']));
+        let line = String::from_utf8_lossy(&bytes);
+        let line = line.trim_end_matches(['\r', '\n']);
+        if reported.moved(line) {
+            watch.heard();
+        }
+        on_line(line);
         bytes.clear();
     }
 
@@ -364,6 +382,42 @@ fn wait_for(control: &JobControl, token: u64) -> (Option<io::Result<ExitStatus>>
 
 /// How often [`wait_for`] looks whether a tool has ended.
 const ENDING_EVERY: Duration = Duration::from_millis(10);
+
+/// What FFmpeg last reported of its progress. It goes on reporting twice a second while its source
+/// or the graphics card has stopped answering, so a report alone is no sign of life.
+#[derive(Default)]
+struct Reported([Option<String>; Self::MOVING.len()]);
+
+impl Reported {
+    /// What only changes while the work goes on.
+    const MOVING: [&str; 5] = [
+        "frame",
+        "out_time_us",
+        "total_size",
+        "dup_frames",
+        "drop_frames",
+    ];
+    /// What goes with them, and changes, or is said again, with the time alone.
+    const REST: [&str; 5] = ["fps", "bitrate", "out_time_ms", "out_time", "speed"];
+
+    /// Whether `line` says something moved. Any line that isn't part of a report does.
+    fn moved(&mut self, line: &str) -> bool {
+        let Some((key, value)) = line.split_once('=') else {
+            return true;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if let Some(at) = Self::MOVING.iter().position(|name| *name == key) {
+            let last = &mut self.0[at];
+            let moved = last.as_deref() != Some(value);
+            if moved {
+                *last = Some(value.to_owned());
+            }
+            return moved;
+        }
+        // `stream_0_0_q=…`, the quality of the last frame, is said again as it was.
+        !(Self::REST.contains(&key) || key.starts_with("stream_") || line == "progress=continue")
+    }
+}
 
 /// When a running tool was last heard from, and whether it was stopped for going silent.
 struct Watch {
@@ -525,6 +579,56 @@ mod tests {
         );
         assert_eq!(outcome, EncodeOutcome::Stalled);
         assert!(started.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    #[cfg_attr(not(windows), ignore = "uses PowerShell")]
+    fn a_tool_that_reports_without_moving_is_stopped_as_stalled() {
+        // As FFmpeg does while its source or the graphics card has stopped answering.
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "1..40 | ForEach-Object { 'frame=342'; \"fps=$_\"; 'out_time_us=11400000'; \
+             \"speed=0.$($_)x\"; 'progress=continue'; Start-Sleep -Milliseconds 500 }",
+        ]);
+        let (outcome, _) = run_program_patient(
+            command,
+            Vec::new(),
+            &JobControl::default(),
+            Duration::from_secs(4),
+            &mut |_| {},
+        );
+        assert_eq!(outcome, EncodeOutcome::Stalled);
+    }
+
+    #[test]
+    fn a_report_is_a_sign_of_life_only_when_something_moved() {
+        let mut reported = Reported::default();
+        let mut moved = |block: &str| block.lines().filter(|line| reported.moved(line)).count();
+        assert_eq!(
+            moved("frame=0\nfps=0.0\nout_time_us=N/A\nprogress=continue"),
+            2
+        );
+        assert_eq!(
+            moved("frame=0\nfps=1.0\nout_time_us=N/A\nprogress=continue"),
+            0
+        );
+        assert_eq!(
+            moved("frame=9\nfps=1.5\nout_time_us=N/A\nprogress=continue"),
+            1
+        );
+        assert_eq!(
+            moved("frame=9\nspeed=2x\nout_time_us=300000\nprogress=continue"),
+            1
+        );
+        // Nothing but frames left out, or sound being written.
+        assert_eq!(moved("frame=9\ndrop_frames=4\ntotal_size=100"), 2);
+        assert_eq!(moved("frame=9\ndrop_frames=5\ntotal_size=200"), 2);
+        assert_eq!(moved("frame=9\ndrop_frames=5\ntotal_size=200"), 0);
+        // The end, and anything that isn't a report, as the samples' frame sizes.
+        assert_eq!(moved("progress=end\n12 3456\n12 3456"), 3);
     }
 
     fn pretend_suspend(_: u32, _: bool) -> io::Result<()> {

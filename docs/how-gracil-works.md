@@ -566,8 +566,8 @@ Gracil never writes over your video while it works.
 - Before compressing, Gracil makes sure it can save files in the folder, by making an empty file
   there and removing it at once. If the folder doesn't take new files, Gracil says so straight
   away instead of after the whole compression.
-- If FFmpeg stops answering (a damaged file, a network drive that stalled), Gracil waits five
-  minutes (ten for a check of a video larger than 4K), then stops it and tries the next way of
+- If FFmpeg stops answering or advancing (a damaged file, a network drive that stalled), Gracil waits five
+  minutes (ten for a video larger than 4K), then stops it and tries the next way of
   compressing. Time paused, resting or asleep doesn't count.
 - Results on the same drive are put in place one at a time, in the order you chose them; a slow
   network drive never holds up saving onto another drive. Finished files you let go
