@@ -97,7 +97,8 @@ pub struct Summary {
 #[derive(Debug, Default)]
 pub struct Outcomes {
     map: HashMap<JobId, Outcome>,
-    /// The files in the order they were done, with some that have left the list since.
+    /// The files in the order they were done, with some that have left the list since. One that
+    /// came back, or was compressed again, is here more than once.
     order: Vec<JobId>,
     touched: Vec<JobId>,
 }
@@ -744,7 +745,10 @@ impl Gracil {
     pub fn recent(&self, most: usize, except: Option<JobId>) -> Vec<JobId> {
         let done = || {
             let done = self.outcomes.order.iter().rev().copied();
-            done.filter(move |&id| Some(id) != except && self.outcomes.map.contains_key(&id))
+            let mut seen = HashSet::new();
+            done.filter(move |&id| {
+                Some(id) != except && self.outcomes.map.contains_key(&id) && seen.insert(id)
+            })
         };
         let smaller: Vec<JobId> = done()
             .take(64)

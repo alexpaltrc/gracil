@@ -401,7 +401,7 @@ impl Gracil {
     /// Clear, from the open list: a list that will be empty folds away first, with its files.
     pub fn clear_open(&mut self, cx: &mut Context<Self>) {
         if self.queue.jobs().iter().all(|job| self.can_remove(job)) {
-            self.emptying = Some(self.queue.len());
+            self.emptying = Some(self.queue.jobs().iter().map(|job| job.id).collect());
             self.list_open = false;
         } else {
             self.clear(false, cx);
@@ -410,7 +410,10 @@ impl Gracil {
 
     /// The list has folded away. Files added meanwhile keep it.
     pub fn list_folded(&mut self, cx: &mut Context<Self>) {
-        if self.emptying.take() == Some(self.queue.len()) {
+        let Some(files) = self.emptying.take() else {
+            return;
+        };
+        if files.iter().eq(self.queue.jobs().iter().map(|job| &job.id)) {
             self.clear(false, cx);
         }
     }

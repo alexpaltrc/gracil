@@ -956,3 +956,47 @@ fn the_open_list_folds_away_before_it_is_cleared() {
         "can be undone"
     );
 }
+
+/// A file done, taken off the list and brought back is still one file.
+#[test]
+fn a_file_brought_back_is_shown_once() {
+    let mut stand = Stand::main();
+    finished(&mut stand, 1, false);
+    stand.settle();
+    stand.gracil.update(&mut stand.cx, |gracil, cx| {
+        gracil.act(cx, |gracil, cx| gracil.clear(false, cx));
+        gracil.act(cx, Gracil::undo_clear);
+    });
+    assert_eq!(stand.see(|gracil| gracil.recent(3, None).len()), 1);
+}
+
+/// The window closed while the list folds away: it is cleared at once, and never later, with
+/// other files in it.
+#[test]
+fn closing_the_window_ends_a_clear_under_way() {
+    let mut stand = Stand::main();
+    finished(&mut stand, 3, false);
+    stand.change(|gracil| gracil.show_list(None));
+    stand.settle();
+    stand.gracil.update(&mut stand.cx, |gracil, cx| {
+        gracil.act(cx, Gracil::clear_open);
+        gracil.main_closed(cx);
+    });
+    assert_eq!(stand.see(|gracil| gracil.queue.len()), 0);
+}
+
+/// As many files as there were, but not the same ones, are never cleared.
+#[test]
+fn a_clear_under_way_never_takes_other_files() {
+    let mut stand = Stand::main();
+    let ids = stand.add(2);
+    stand.gracil.update(&mut stand.cx, |gracil, cx| {
+        gracil.act(cx, Gracil::clear_open);
+        gracil.act(cx, |gracil, _| gracil.remove(ids[1]));
+    });
+    stand.add_plain(1);
+    stand.gracil.update(&mut stand.cx, |gracil, cx| {
+        gracil.act(cx, Gracil::list_folded);
+    });
+    assert_eq!(stand.see(|gracil| gracil.queue.len()), 2);
+}

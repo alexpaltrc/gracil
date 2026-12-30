@@ -229,9 +229,18 @@ impl Gracil {
         }
         // Closing only hides Gracil; the work goes on in the tray (spec §54.1).
         self.remember_main_position();
-        self.windows.main = Slot::Closed;
-        self.act(cx, |this, _| this.confirming_exit = false);
+        self.main_closed(cx);
         true
+    }
+
+    /// The main window is no longer there.
+    pub(crate) fn main_closed(&mut self, cx: &mut Context<Self>) {
+        self.windows.main = Slot::Closed;
+        self.act(cx, |this, cx| {
+            this.confirming_exit = false;
+            // With no window left to fold the list away, a clear under way ends now.
+            this.list_folded(cx);
+        });
     }
 
     /// Whether the main window is on screen, rather than closed or minimized.

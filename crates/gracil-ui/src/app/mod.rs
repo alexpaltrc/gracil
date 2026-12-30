@@ -60,8 +60,8 @@ pub struct Gracil {
     pub text: &'static Text,
     /// The main window shows the whole list.
     pub list_open: bool,
-    /// The whole list, of this many files, is to be cleared once it has folded away.
-    pub emptying: Option<usize>,
+    /// The whole list, these files, is to be cleared once it has folded away.
+    pub emptying: Option<Vec<JobId>>,
     /// The file the list is to bring into view next.
     pub reveal: Option<JobId>,
     /// What the last Clear took off the list, while Undo can still put it back.
