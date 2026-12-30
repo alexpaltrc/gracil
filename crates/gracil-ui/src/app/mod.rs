@@ -339,7 +339,7 @@ impl Gracil {
         if self.exiting && self.settled() {
             self.leave();
         }
-        if self.background_work_done() {
+        if self.background_work_done() && !outside::request_waiting() {
             info!("background work done; leaving");
             self.leave();
         }
@@ -396,7 +396,13 @@ impl Gracil {
 
     fn on_news(&mut self, news: Outside, cx: &mut Context<Self>) {
         match news {
-            Outside::Request(request) => self.on_request(request, cx),
+            // Asked for too late to be done now: kept for next time, on leaving.
+            Outside::Request if self.exiting => {}
+            Outside::Request => {
+                if let Some(request) = outside::take_request() {
+                    self.on_request(request, cx);
+                }
+            }
             Outside::Breath(breath) => {
                 self.breath = breath;
                 self.hold();

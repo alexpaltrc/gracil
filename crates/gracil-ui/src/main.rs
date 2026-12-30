@@ -23,6 +23,7 @@ mod work;
 
 use app::Gracil;
 use gpui::{AppContext, Entity, Global, QuitMode};
+use gracil_windows::Forwarded;
 use outside::Outside;
 use request::Request;
 use text::{Language, Text};
@@ -52,17 +53,11 @@ fn main() {
     // does so before opening the diary, which only the running Gracil writes, so handing over is
     // as quick as it can be (ADR 0066).
     match gracil_windows::claim() {
-        Ok(true) => {
-            logging::init();
-            let serving = gracil_windows::serve(|arguments| {
-                outside::send(Outside::Request(Request::parse(arguments)));
-            });
-            if let Err(error) = serving {
-                warn!(%error, "later launches can't reach this Gracil");
-            }
-        }
+        Ok(true) => listen(),
         Ok(false) => match gracil_windows::forward(&request.to_arguments()) {
-            Ok(()) => return,
+            Ok(Forwarded::Sent) => return,
+            // It was closing: this is the Gracil now, and does what was asked.
+            Ok(Forwarded::Claimed) => listen(),
             // The running Gracil doesn't answer; do the work here rather than lose it.
             Err(error) => {
                 logging::init();
@@ -96,7 +91,7 @@ fn main() {
     }
     // Too hot, and everything waits for the computer to cool down (ADR 0043).
     pace::watch(|breath| outside::send(Outside::Breath(breath)));
-    outside::send(Outside::Request(request));
+    outside::ask(request);
 
     // Gracil lives next to the clock, so it goes on with no window open and only leaves by itself.
     gpui_platform::application()
@@ -119,3 +114,12 @@ fn main() {
 struct Running(#[expect(dead_code, reason = "held, not read")] Entity<Gracil>);
 
 impl Global for Running {}
+
+/// Opens the diary and takes what later launches ask for, as the one Gracil of the session.
+fn listen() {
+    logging::init();
+    let serving = gracil_windows::serve(|arguments| outside::ask(Request::parse(arguments)));
+    if let Err(error) = serving {
+        warn!(%error, "later launches can't reach this Gracil");
+    }
+}

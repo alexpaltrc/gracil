@@ -31,7 +31,7 @@ pub use carry::{Carried, carry_out, copied_paths, show_in_folder};
 pub use flyout::place_near_tray;
 pub use heat::{Card, GraphicsHeat, Heat, Thermometer};
 pub use icon::{set_icon_theme, set_window_icon};
-pub use instance::{claim, forward, is_running, serve};
+pub use instance::{Forwarded, claim, forward, is_running, serve, stop_serving};
 pub use integration::{
     ExplorerCommand, ExplorerMenu, add_main_menu, add_to_send_to, main_menu_program,
     remove_former_menus, remove_from_send_to, remove_main_menu, run_as_administrator,

@@ -717,6 +717,9 @@ the work finishes while you decide, the question goes away. Gracil quits within 
 if a file it was working on is on a slow network or cloud drive; only a file being put in its place
 is always finished first.
 
+If you open Gracil, or send it files from File Explorer, just as it is quitting, it opens again as
+soon as it has finished quitting and does what you asked.
+
 When Gracil quits, finished files you didn't choose for are deleted; their originals stay as
 they were, and they are on the list to carry on with.
 

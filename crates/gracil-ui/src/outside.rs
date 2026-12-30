@@ -4,7 +4,8 @@
 //! Those arrive on threads of their own. They drop what they have into one channel, and the app
 //! takes it from there in order.
 
-use std::sync::{LazyLock, Mutex};
+use std::collections::VecDeque;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
@@ -15,7 +16,8 @@ use crate::request::Request;
 
 #[derive(Debug, Clone)]
 pub enum Outside {
-    Request(Request),
+    /// Something was asked for: [`take_request`] has it.
+    Request,
     Tray(TrayEvent),
     /// Gracil rests or works on, as the computer runs warm or cools (ADR 0045).
     Breath(Breath),
@@ -56,6 +58,32 @@ static CHANNEL: LazyLock<Channel> = LazyLock::new(|| {
 pub fn send(news: Outside) {
     // Only fails once the app is gone, when nothing is listening anyway.
     let _ = CHANNEL.0.unbounded_send(news);
+}
+
+/// What was asked for and not yet taken, kept apart from the rest of the news so that a Gracil that
+/// is leaving can still find it.
+static REQUESTS: Mutex<VecDeque<Request>> = Mutex::new(VecDeque::new());
+
+fn requests() -> MutexGuard<'static, VecDeque<Request>> {
+    REQUESTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Hands the app what was asked for, by this command line or by a later launch's.
+pub fn ask(request: Request) {
+    requests().push_back(request);
+    send(Outside::Request);
+}
+
+/// The oldest request nobody has taken yet.
+pub fn take_request() -> Option<Request> {
+    requests().pop_front()
+}
+
+/// Whether something was asked for and not taken yet.
+pub fn request_waiting() -> bool {
+    !requests().is_empty()
 }
 
 /// Everything sent, as it arrives. There is one app, so only the first call gets it.

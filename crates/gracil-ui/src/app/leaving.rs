@@ -25,6 +25,14 @@ fn keep_every(files: usize) -> Duration {
         .min(KEEP_LONG_LISTS_EVERY)
 }
 
+/// What `request` asked for, as files to carry on with; `always` is the choice of the **Always**
+/// setting, for a request without its own.
+fn to_do_later(request: Request, always: Option<Choice>) -> Vec<Unfinished> {
+    let choice = request.choice.or(always);
+    let paths = request.paths.into_iter();
+    paths.map(|path| Unfinished { path, choice }).collect()
+}
+
 impl Gracil {
     /// Exit (spec §54.1): straight away when nothing is in progress; otherwise the window opens
     /// and says what would stop.
@@ -50,11 +58,19 @@ impl Gracil {
     /// Stops every file being worked on, leaving their originals as they were, and leaves once
     /// they have tidied up (see `settle`). Files still waiting are not started.
     pub fn exit_now(&mut self) {
+        // Leaving already: what was left is written down, and stopped files no longer count as
+        // left.
+        if self.exiting {
+            return;
+        }
+        // From here on, a launch waits for this Gracil to end and does its work itself.
+        gracil_windows::stop_serving();
         self.remember_main_position();
         self.exiting = true;
         self.confirming_exit = false;
         // Stopping marks the files being worked on as stopped; they are still to be done.
-        let list = self.unfinished();
+        let mut list = self.unfinished();
+        list.extend(self.asked_late());
         unfinished::save_now(&list);
         hints::keep_soon();
         self.leaving_with = Some(list);
@@ -92,6 +108,9 @@ impl Gracil {
             .map(|job| &job.path)
             .collect();
         list.retain(|file| !placed.contains(&file.path));
+        // Nothing more is taken in; what arrived at the last moment is kept for next time.
+        gracil_windows::stop_serving();
+        list.extend(self.asked_late());
         unfinished::save_now(&list);
         if let Some(tray) = &self.tray {
             tray.remove();
@@ -123,6 +142,13 @@ impl Gracil {
         info!("Gracil exited");
         logging::finish();
         std::process::exit(0)
+    }
+
+    /// The files asked for once there was no time left for them.
+    fn asked_late(&self) -> Vec<Unfinished> {
+        std::iter::from_fn(outside::take_request)
+            .flat_map(|request| to_do_later(request, self.settings.always))
+            .collect()
     }
 
     /// Whether this Gracil was started only for background work and that work is over: nothing
@@ -200,6 +226,22 @@ impl Gracil {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_asked_while_leaving_is_kept_for_next_time() {
+        let request = Request::parse(["--save-copy", r"C:\a.mov", r"C:\b.png"].map(Into::into));
+        let kept = to_do_later(request, Some(Choice::Replace));
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[1].path, PathBuf::from(r"C:\b.png"));
+        assert!(
+            kept.iter()
+                .all(|file| file.choice == Some(Choice::SaveCopy))
+        );
+
+        let explorer = Request::parse(["--explorer", r"C:\a.mov"].map(Into::into));
+        let kept = to_do_later(explorer, Some(Choice::Replace));
+        assert_eq!(kept[0].choice, Some(Choice::Replace));
+    }
 
     #[test]
     fn longer_lists_are_kept_less_often() {
