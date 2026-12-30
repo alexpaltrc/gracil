@@ -89,6 +89,22 @@ pub fn attempts(capabilities: Capabilities) -> Vec<Attempt> {
     }
 }
 
+/// [`attempts`] for the video `info` describes. Frames decoded on the card go to its encoder as
+/// they are, and a picture with more color detail than 4:2:0 would come out as a kind of HEVC many
+/// phones, televisions and browsers can't play: those are decoded on the processor, where they are
+/// converted first.
+pub fn attempts_for(capabilities: Capabilities, info: &MediaInfo) -> Vec<Attempt> {
+    let fuller_color = info
+        .streams
+        .iter()
+        .filter(|stream| stream.kind == StreamKind::Video && !stream.attached_pic)
+        .filter_map(|stream| stream.pixel_format.as_deref())
+        .any(|format| !standard::is_420(format));
+    let mut list = attempts(capabilities);
+    list.retain(|attempt| !(attempt.hw_decode && fuller_color));
+    list
+}
+
 /// How an attempt failed, which says whether another one is worth its time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
@@ -785,6 +801,30 @@ mod tests {
         assert!(!list[1].hw_decode);
         assert_eq!(list[3].encoder, VideoEncoder::X265);
         assert_eq!(list[3].preservation, Preservation::Essential);
+    }
+
+    #[test]
+    fn fuller_color_is_never_decoded_on_the_card() {
+        let caps = capabilities(HardwareLevel::Full);
+        let with = |format: Option<&str>| {
+            let mut video = stream(0, StreamKind::Video, "h264");
+            video.pixel_format = format.map(str::to_owned);
+            attempts_for(caps, &info(vec![video]))
+        };
+        for format in ["yuv444p", "yuv422p10le", "yuvj422p", "gbrp"] {
+            let list = with(Some(format));
+            assert_eq!(list.len(), 3, "{format}");
+            assert!(list.iter().all(|a| !a.hw_decode), "{format}");
+        }
+        for format in ["yuv420p", "yuvj420p", "yuv420p10le", "yuv420p12le", "nv12"] {
+            assert_eq!(with(Some(format)), attempts(caps), "{format}");
+        }
+        assert_eq!(with(None), attempts(caps));
+        // A cover never goes through the card's encoder.
+        let mut art = cover(1, "mjpeg");
+        art.pixel_format = Some("yuvj444p".to_owned());
+        let list = attempts_for(caps, &info(vec![stream(0, StreamKind::Video, "h264"), art]));
+        assert_eq!(list, attempts(caps));
     }
 
     #[test]

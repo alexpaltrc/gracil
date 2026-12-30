@@ -198,6 +198,16 @@ pub fn pixel_format(ten_bit: bool, encoder: VideoEncoder) -> &'static str {
     }
 }
 
+/// Whether a video in `pixel_format` (FFmpeg's name) stores its color at half the width and half
+/// the height (4:2:0), as every device plays, whatever its bits.
+pub fn is_420(pixel_format: &str) -> bool {
+    [
+        "yuv420p", "yuvj420p", "nv12", "nv21", "p010", "p012", "p016",
+    ]
+    .iter()
+    .any(|name| pixel_format.starts_with(name))
+}
+
 /// Sources averaging more frames per second than this are brought down to 30; it leaves 29.97
 /// and slightly irregular 30 fps phone videos alone.
 const MAX_RATE: f64 = 30.5;

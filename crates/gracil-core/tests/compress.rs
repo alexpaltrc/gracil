@@ -456,3 +456,22 @@ fn a_photo_with_movement_keeps_its_video() {
     );
     assert!(made.len() < photo.len() * 8 / 10);
 }
+
+#[test]
+fn a_video_with_fuller_color_comes_out_as_every_device_plays_it() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    for (name, format) in [("screen.mp4", "yuv444p"), ("camera.mp4", "yuv422p10le")] {
+        let source = dir.0.join(name);
+        make(&engine, &source, &["-c:v", "libx264", "-pix_fmt", format]);
+        let result = compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+        let info = probe::probe(&engine.toolchain, &result.temp).unwrap();
+        let picture = info
+            .streams
+            .iter()
+            .find(|s| s.kind == StreamKind::Video)
+            .and_then(|s| s.pixel_format.clone())
+            .unwrap();
+        assert!(picture.starts_with("yuv420p"), "{name}: {picture}");
+    }
+}

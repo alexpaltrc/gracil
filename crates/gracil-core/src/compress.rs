@@ -140,7 +140,7 @@ pub fn prepare(
         fraction: fraction(Duration::ZERO, info.duration),
     });
     let capabilities = engine.capabilities;
-    let found = match plan::attempts(capabilities).first() {
+    let found = match plan::attempts_for(capabilities, &info).first() {
         None => Found::Fallback,
         Some(&first) => {
             let level = Found::Fallback.level_for(first.encoder);
@@ -156,7 +156,7 @@ pub fn prepare(
     }
 }
 
-/// The second stage: compresses a video [`prepare`] got ready, trying each [`plan::attempts`]
+/// The second stage: compresses a video [`prepare`] got ready, trying each [`plan::attempts_for`]
 /// step until one produces a valid file.
 pub fn compress_prepared(
     engine: &Engine,
@@ -190,7 +190,7 @@ fn run_attempts(
     let capabilities = engine.capabilities;
 
     let mut last_error = String::new();
-    let attempts = plan::attempts(capabilities);
+    let attempts = plan::attempts_for(capabilities, info);
     let mut next = 0;
     // A tool can fail because the computer slept under it (a graphics card that was reset, a
     // drive that went away for a moment): that attempt is given its try again, once (ADR 0063).

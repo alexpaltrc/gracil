@@ -154,8 +154,11 @@ real encode), and only the reference is copied out:
 
 No `scale_cuda` conversion is used. Measured on 8-bit, 10-bit, 60 fps and 4K clips, the encoded
 frames and the scores are bit-identical to decoding into ordinary frames, and the samples take
-about a fifth less processor. Other sources (4:4:4, 12-bit, 10-bit with an 8-bit tier) are decoded
-with `-hwaccel cuda` alone, so both branches get ordinary frames. Either way, if GPU decoding
+about a fifth less processor. Other 4:2:0 sources (12-bit,
+10-bit with an 8-bit tier) are decoded with `-hwaccel cuda` alone, so both branches get ordinary
+frames. Sources with more color detail (4:2:2, 4:4:4) are never decoded on the card, in the samples
+or in the real encode (`plan::attempts_for`): NVENC would write them as they come, a kind of HEVC
+many devices can't play. Either way, if GPU decoding
 fails, the sample is retried on the CPU.
 
 **Samples together (ADR 0065).** A level's samples run up to four at once, on scoped threads, each
