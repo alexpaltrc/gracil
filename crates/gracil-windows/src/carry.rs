@@ -211,13 +211,15 @@ fn pointer_over(window: u64) -> bool {
 struct Items(Vec<*mut ITEMIDLIST>);
 
 impl Items {
+    /// The item lists of the files still there, or why there is none.
     fn of(paths: &[impl AsRef<Path>]) -> io::Result<Self> {
         let mut items = Self(Vec::with_capacity(paths.len()));
+        let mut missing = None;
         for path in paths {
             let mut item = std::ptr::null_mut();
             // SAFETY: the name is a valid string and `item` receives a list this owns from now.
             #[allow(unsafe_code)]
-            unsafe {
+            let parsed = unsafe {
                 SHParseDisplayName(
                     &HSTRING::from(path.as_ref().as_os_str()),
                     None,
@@ -225,10 +227,16 @@ impl Items {
                     0,
                     None,
                 )
-            }?;
-            items.0.push(item);
+            };
+            match parsed {
+                Ok(()) => items.0.push(item),
+                Err(error) => missing = Some(error),
+            }
         }
-        Ok(items)
+        match missing {
+            Some(error) if items.0.is_empty() => Err(error.into()),
+            _ => Ok(items),
+        }
     }
 }
 
@@ -241,5 +249,25 @@ impl Drop for Items {
                 ILFree(Some(item))
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_is_gone_doesnt_hold_back_the_others() {
+        let _com = crate::thumbnail::Com::start();
+        let folder = std::env::temp_dir().join(format!("gracil-carry-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let here = folder.join("here.jpg");
+        std::fs::write(&here, b"here").unwrap();
+        let gone = folder.join("gone.jpg");
+        let some = Items::of(&[&gone, &here, &gone]).map(|items| items.0.len());
+        let none = Items::of(&[&gone]).map(|items| items.0.len());
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(some.unwrap(), 1);
+        assert!(none.is_err());
     }
 }
