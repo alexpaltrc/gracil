@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use super::{exif, xmp};
 
 const SOI: u8 = 0xd8;
+const EOI: u8 = 0xd9;
 const SOS: u8 = 0xda;
 const APP0: u8 = 0xe0;
 const APP1: u8 = 0xe1;
@@ -30,6 +31,11 @@ struct Segment<'a> {
 
 /// The segments before the picture data, or `None` if `data` is not a JPEG.
 fn segments(data: &[u8]) -> Option<Vec<Segment<'_>>> {
+    opening(data).map(|(segments, _)| segments)
+}
+
+/// The segments before the picture data, and where that data's first marker is.
+fn opening(data: &[u8]) -> Option<(Vec<Segment<'_>>, usize)> {
     if data.get(..2)? != [0xff, SOI] {
         return None;
     }
@@ -45,13 +51,43 @@ fn segments(data: &[u8]) -> Option<Vec<Segment<'_>>> {
         }
         let marker = *data.get(at + 1)?;
         if marker == SOS {
-            return Some(found);
+            return Some((found, at));
         }
         let length = usize::from(u16::from_be_bytes([*data.get(at + 2)?, *data.get(at + 3)?]));
         let payload = data.get(at + 4..at + 2 + length)?;
         found.push(Segment { marker, payload });
         at += 2 + length;
     }
+}
+
+/// Where the picture in a JPEG ends: right after its end marker, past every scan.
+fn picture_end(data: &[u8]) -> Option<usize> {
+    let (_, mut at) = opening(data)?;
+    loop {
+        // To the next marker. In the picture data an 0xff is followed by a 0, or is one of the
+        // restart marks, which are part of it; several in a row are filling.
+        at += data.get(at..)?.windows(2).position(|pair| {
+            pair[0] == 0xff && !matches!(pair[1], 0 | 0xff | 0x01 | 0xd0..=0xd7)
+        })?;
+        if data[at + 1] == EOI {
+            return Some(at + 2);
+        }
+        let length = usize::from(u16::from_be_bytes([*data.get(at + 2)?, *data.get(at + 3)?]));
+        at += 2 + length;
+    }
+}
+
+/// What follows the picture in a photo with movement: phones put the few seconds of video they
+/// record with a photo after it, in the same file. `None` for any other JPEG.
+pub fn movement(data: &[u8]) -> Option<&[u8]> {
+    let after = data.get(picture_end(data)?..)?;
+    // An MP4 starts with a short box that says so.
+    let video = after.windows(8).any(|start| {
+        &start[4..] == b"ftyp"
+            && start[..2] == [0, 0]
+            && u16::from_be_bytes([start[2], start[3]]) >= 16
+    });
+    video.then_some(after)
 }
 
 /// The information worth carrying over from a JPEG, as whole segments ready to insert.
@@ -63,14 +99,16 @@ pub struct Carried {
 impl Carried {
     /// EXIF, XMP and IPTC segments from `original`. An XMP packet describing an HDR gain map is
     /// left behind: the result is the photo's standard picture, without the gain map (item 11).
-    pub fn from_jpeg(original: &[u8]) -> Self {
+    /// With `whole`, it stays: what follows the picture is kept as it is, and the packet says where
+    /// everything in it is (ADR 0097).
+    pub fn from_jpeg(original: &[u8], whole: bool) -> Self {
         let segments = segments(original)
             .unwrap_or_default()
             .into_iter()
             .filter(|s| match s.marker {
                 APP1 => {
                     s.payload.starts_with(EXIF)
-                        || (s.payload.starts_with(XMP) && !xmp::is_gain_map(s.payload))
+                        || (s.payload.starts_with(XMP) && (whole || !xmp::is_gain_map(s.payload)))
                 }
                 APP13 => true,
                 _ => false,
@@ -227,7 +265,7 @@ mod tests {
         let icc = encode(APP2, b"ICC_PROFILE\0\x01\x01profile");
         let result = jpeg(&[jfif(), icc.clone()]);
 
-        let carried = Carried::from_jpeg(&original);
+        let carried = Carried::from_jpeg(&original, false);
         let out = carried.insert_into(&result).unwrap();
         assert_eq!(out, jpeg(&[jfif(), exif, xmp, iptc, icc]));
         assert_eq!(exif_of(&out), Some(&b"MM\0*"[..]));
@@ -236,9 +274,32 @@ mod tests {
 
     #[test]
     fn leaves_a_gain_map_description_behind() {
-        let xmp = encode(APP1, &[XMP, b"<hdrgm:Version/>"].concat());
-        let carried = Carried::from_jpeg(&jpeg(&[xmp]));
-        assert!(carried.is_empty());
+        let original = jpeg(&[encode(APP1, &[XMP, b"<hdrgm:Version/>"].concat())]);
+        assert!(Carried::from_jpeg(&original, false).is_empty());
+        assert!(!Carried::from_jpeg(&original, true).is_empty());
+    }
+
+    #[test]
+    fn finds_the_video_after_a_photo_with_movement() {
+        let mp4 = b"\0\0\0\x18ftypmp42\0\0\0\0isommp42";
+        // Several scans, a restart mark, an escaped 0xff and filling before the end.
+        let mut photo = jpeg(&[jfif()]);
+        photo.truncate(photo.len() - 2);
+        photo.extend_from_slice(&[0xff, 0, 0xff, 0xd3, 9, 0xff, SOS, 0, 4, 0xff, EOI, 7]);
+        photo.extend_from_slice(&[0xff, 0xff, EOI]);
+        assert_eq!(picture_end(&photo), Some(photo.len()));
+        assert_eq!(movement(&photo), None);
+
+        // Straight after it, or after what the phone's maker puts between.
+        for between in [&b""[..], &b"MotionPhoto_Data"[..]] {
+            let after = [between, mp4, b"SEFT"].concat();
+            let whole = [&photo[..], &after].concat();
+            assert_eq!(movement(&whole), Some(&after[..]));
+        }
+        // Something else after the picture, or a picture cut short.
+        assert_eq!(movement(&[&photo[..], b"ftyp and more"].concat()), None);
+        assert_eq!(movement(&photo[..photo.len() - 1]), None);
+        assert_eq!(movement(b""), None);
     }
 
     #[test]

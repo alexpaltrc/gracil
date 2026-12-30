@@ -1024,6 +1024,9 @@ The decisions (ADR 0034 unless named):
      into a JPEG is developing it, not compressing it.
    - **JPEG XL** files are not accepted either: the format never became common, and whoever made
      one already has a well-compressed image.
+   - A JPEG with a **video after its picture** (a photo with movement, as many phones take) keeps
+     that video as it is; a HEIC with one inside is not accepted, since it would be lost
+     (ADR 0097).
    - A gain-map photo becomes its normal picture; true HDR (PQ, HLG) is left as it is; there is
      no size limit.
 4. **The engine**: the JPEG encoder is jpegli only, built by Gracil from Google's official

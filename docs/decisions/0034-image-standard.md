@@ -12,7 +12,9 @@ whole list (item 13) were built 2026-10-04.* *Superseded in part by ADR 0040 (20
 images no longer go before waiting videos; they compress beside the video being compressed
 (item 13). *Updated 2026-10-15 by [ADR 0068](0068-images-sooner.md):* the same choices, made
 sooner: a result is measured only when it can be kept, palettes are made as they are needed, and
-the SSIMULACRA2 code lives inside Gracil, scoring to the same bit (items 4–6, 8, 9 and 12).
+the SSIMULACRA2 code lives inside Gracil, scoring to the same bit (items 4–6, 8, 9 and 12). *Added to 2026-12-30 by
+[ADR 0097](0097-photos-with-movement.md):* a photo with movement keeps its video (items 1, 10 and
+11).
 
 **Context.** Images follow the video standard (ADR 0028, 0029, 0033): a file's first compression
 looks the same as the original; when that would not be clearly smaller, the file was already

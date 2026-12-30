@@ -410,3 +410,49 @@ fn a_picture_of_another_format_keeps_its_description_and_when_it_was_taken() {
     // The picture is already upright: nothing may turn it a second time.
     assert!(holds(br#"tiff:Orientation="1""#));
 }
+
+#[test]
+fn a_photo_with_movement_keeps_its_video() {
+    let Some(engine) = engine() else { return };
+    if engine.jpegli.is_none() {
+        eprintln!("skipped: jpegli isn't built (scripts/build-jpegli.ps1)");
+        return;
+    }
+    let dir = TempDir::new();
+    let clip = dir.0.join("clip.mp4");
+    make(&engine, &clip, &["-c:v", "libx264", "-c:a", "aac"]);
+    let clip = fs::read(&clip).unwrap();
+    let plain = dir.0.join("plain.jpg");
+    let status = Command::new(engine.toolchain.ffmpeg_path())
+        .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc2=s=1600x1200:d=1,noise=alls=20")
+        .args(["-frames:v", "1", "-q:v", "1", "-update", "1"])
+        .arg(&plain)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let picture = fs::read(&plain).unwrap();
+    // As a phone writes it: the description says how long the video at the end is.
+    let xmp = format!(
+        "http://ns.adobe.com/xap/1.0/\0<a GCamera:MotionPhoto='1' Item:Length='{}'/>",
+        clip.len()
+    );
+    let mut photo = vec![0xff, 0xd8, 0xff, 0xe1];
+    photo.extend_from_slice(&(xmp.len() as u16 + 2).to_be_bytes());
+    photo.extend_from_slice(xmp.as_bytes());
+    photo.extend_from_slice(&picture[2..]);
+    photo.extend_from_slice(&clip);
+    let source = dir.0.join("birthday.MP.jpg");
+    fs::write(&source, &photo).unwrap();
+
+    let result = images::compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+    let made = fs::read(&result.temp).unwrap();
+    fs::remove_file(&result.temp).unwrap();
+    assert_eq!(result.size, made.len() as u64);
+    assert!(made.ends_with(&clip), "the video is there, at the end");
+    assert!(
+        made.windows(xmp.len()).any(|bytes| bytes == xmp.as_bytes()),
+        "and the photo still says so"
+    );
+    assert!(made.len() < photo.len() * 8 / 10);
+}

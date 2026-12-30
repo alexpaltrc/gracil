@@ -29,6 +29,12 @@ pub struct Alpha {
     pub grid: bool,
 }
 
+/// Whether the photo comes with the few seconds of video some phones record with it, kept in a
+/// box of its own.
+pub fn has_movement(data: &[u8]) -> bool {
+    boxes(data).any(|b| &b.kind == b"mpvd")
+}
+
 pub fn read(data: &[u8]) -> HeifInfo {
     let Some(meta) = boxes(data).find(|b| &b.kind == b"meta") else {
         return HeifInfo::default();
@@ -526,6 +532,13 @@ mod tests {
         let mut file = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
         file.extend(full(b"meta", 0, &meta));
         file
+    }
+
+    #[test]
+    fn knows_a_photo_with_movement() {
+        let photo = b"\0\0\0\x0cftypheic\0\0\0\x08mdat";
+        assert!(!has_movement(photo));
+        assert!(has_movement(&[&photo[..], b"\0\0\0\x0cmpvd...."].concat()));
     }
 
     #[test]

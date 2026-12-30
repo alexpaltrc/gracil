@@ -284,9 +284,16 @@ pub fn compress_prepared(
     let (bytes, target) = match format {
         Format::Moving => return Err(ImageError::Animated),
         Format::NotAccepted => return Err(ImageError::NotAccepted),
+        // Its video would be lost: nothing Gracil writes holds one the way this one does.
+        Format::Heif if heif::has_movement(&data) => return Err(ImageError::NotAccepted),
         Format::Unknown => return Err(ImageError::Unreadable("unknown format".into())),
         Format::Jpeg => {
-            let carried = Carried::from_jpeg(&data);
+            // A photo with movement keeps its video as it is; only the picture is compressed, and
+            // judged by itself (ADR 0097).
+            let movement = jpeg::movement(&data);
+            let after = movement.map_or(0, <[u8]>::len);
+            let carried = Carried::from_jpeg(&data, movement.is_some());
+            job.limit = ((data.len() - after) as f64 * WORTH_IT) as u64;
             let expected = ImageReader::new(Cursor::new(&data))
                 .with_guessed_format()
                 .ok()
@@ -296,9 +303,15 @@ pub fn compress_prepared(
             // The tools read a copy on this computer: the original may be on a network or cloud
             // drive, where every read is slow, and each attempt reads it again.
             let input = job.scratch.copy_of(&data, source)?;
-            let bytes = job.make_jpeg(&input, &carried, expected, reference, &mut |f| {
+            let mut bytes = job.make_jpeg(&input, &carried, expected, reference, &mut |f| {
                 report(on_update, f);
             })?;
+            if let Some(movement) = movement {
+                bytes.extend_from_slice(movement);
+                if bytes.len() as u64 > limit {
+                    return Err(ImageError::AsSmallAsItGets);
+                }
+            }
             (bytes, Target::Jpeg)
         }
         Format::Png => {

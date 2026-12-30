@@ -505,6 +505,9 @@ makes them smaller, and you choose **Replace** or **Save copy**.
 - **Never heavier.** An image is only offered when the result is clearly smaller.
 - **What stays:** the date taken, the camera, the place, descriptions and captions, which way is
   up, and the colors.
+- **Photos with movement:** some phones record a few seconds of video with each photo, in the same
+  file. In a JPEG, Gracil makes the picture smaller and keeps that video as it is. A HEIC with
+  its video inside is left exactly as it is.
 - **Not accepted:** moving images (for now), TIFF files with several pages (a scanned
   document, for example), camera RAW files, JPEG XL, and photos stored in HDR. They are left
   exactly as they are, and Gracil says what to do instead. Kinds of file that are never accepted
