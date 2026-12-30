@@ -15,14 +15,15 @@ impl Gracil {
     }
 
     /// Asks with one of Windows' own windows, which stays in front of the main one until it is
-    /// answered.
+    /// answered. One at a time: a double click must not ask twice.
     fn pick<P>(&mut self, picker: fn(&'static Text, Option<&Window>) -> P, cx: &mut Context<Self>)
     where
         P: Future<Output = Vec<PathBuf>> + 'static,
     {
-        if self.confirming_exit {
+        if self.confirming_exit || self.picking {
             return;
         }
+        self.picking = true;
         let (text, always) = (self.text, self.settings.always);
         cx.spawn(async move |this, cx| {
             let main = Self::main_once_open(&this, cx).await;
@@ -34,6 +35,7 @@ impl Gracil {
                 .unwrap_or_else(|| picker(text, None));
             let paths = picking.await;
             let _ = this.update(cx, |this, cx| {
+                this.picking = false;
                 this.act(cx, |this, cx| this.look_through(paths, None, always, cx));
             });
         })

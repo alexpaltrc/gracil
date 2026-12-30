@@ -98,6 +98,8 @@ pub struct Gracil {
     resident: bool,
     /// Automatic choices captured when files were added. An absent choice means ask.
     intents: HashMap<JobId, Choice>,
+    /// Windows is asking which files or folders to add.
+    picking: bool,
     /// How many lots of files and folders are still being looked through (ADR 0037): dropped,
     /// chosen, from File Explorer or left unfinished.
     pub gathering: usize,
@@ -269,6 +271,7 @@ impl Gracil {
             requested: false,
             resident: false,
             intents: HashMap::new(),
+            picking: false,
             gathering: 0,
             no_files_found: None,
             carrying: false,
