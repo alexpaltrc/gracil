@@ -36,7 +36,9 @@ dialogs, nothing that moves, nothing alarming.
    about once, for what it is and its size, where it was asked twice before). Videos and images each have their own pace, in
    bytes a second, measured every 10 seconds of work from what the round has done, the files being
    compressed counted partway by their progress, and smoothed (each new measure counts a fifth).
-   Time paused, resting (as in 4) or waiting for the battery isn't measured. Since one video compresses while
+   Time paused, resting (as in 4) or waiting for the battery isn't measured. While the next file of a kind
+   gets ready and none of it compresses, nothing is done, so that time is never measured by itself:
+   it is averaged with the compressing that follows. Since one video compresses while
    the next gets ready and images go beside it (ADR 0040), the kinds are worked on side by side: the
    time left is the longer of the two. Measuring the pace over the whole time a kind is under way
    takes in getting the next video ready alongside, images sharing the computer, and pauses for

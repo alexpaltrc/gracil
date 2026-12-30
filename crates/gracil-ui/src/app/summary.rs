@@ -601,16 +601,19 @@ impl Gracil {
             total: weighed.total as f64,
             done: weighed.done as f64,
         });
+        let mut compressing = [false; 2];
         // The files being compressed count partway.
         for &id in &summary.compressing {
             if let Some(job) = self.queue.get(id) {
                 let fraction = job.fraction.unwrap_or(0.0).clamp(0.0, 1.0);
+                compressing[slot(job.kind)] = true;
                 work[slot(job.kind)].done += fraction * self.weights.get(id) as f64;
             }
         }
         let reading = estimate::Reading {
             round: summary.round_from,
             work,
+            compressing,
             files_done: summary.round_done,
             working: self.is_working(),
             gathering: self.gathering > 0,

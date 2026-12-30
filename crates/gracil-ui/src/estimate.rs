@@ -117,6 +117,8 @@ pub struct Reading {
     pub round: Option<JobId>,
     /// Videos, then images.
     pub work: [Work; 2],
+    /// Whether a file of each kind is being compressed, not only got ready.
+    pub compressing: [bool; 2],
     /// Files done in the round.
     pub files_done: usize,
     /// Work is going on: not paused, not resting beyond the short rests of working warm, not
@@ -126,33 +128,70 @@ pub struct Reading {
     pub gathering: bool,
 }
 
+/// A measure of the pace under way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Measure {
+    since: Instant,
+    /// How much was done when it started.
+    done: f64,
+    /// When it was last followed, and whether a file was being compressed then.
+    seen: Instant,
+    compressing: bool,
+    /// How much of its time a file was being compressed.
+    compressed_for: Duration,
+}
+
+impl Measure {
+    fn start(now: Instant, work: Work, compressing: bool) -> Self {
+        Self {
+            since: now,
+            done: work.done,
+            seen: now,
+            compressing,
+            compressed_for: Duration::ZERO,
+        }
+    }
+
+    /// Follows it to `now`, and says how long it took once it is a fair one. Nothing is done while
+    /// the next file only gets ready, so that time is never measured alone: it goes with as much
+    /// compressing, or with all there was before the next wait.
+    fn follow(&mut self, now: Instant, compressing: bool) -> Option<Duration> {
+        if self.compressing {
+            self.compressed_for += now.duration_since(self.seen);
+        }
+        let stopped = self.compressing && !compressing;
+        self.seen = now;
+        self.compressing = compressing;
+        let took = now.duration_since(self.since);
+        let balanced = compressing && self.compressed_for * 2 >= took;
+        (took >= SAMPLE && (stopped || balanced)).then_some(took)
+    }
+}
+
 /// The pace of one kind, in bytes a second.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Pace {
-    /// When the measure under way started, and how much was done then.
-    since: Option<(Instant, f64)>,
+    under_way: Option<Measure>,
     /// The pace so far, smoothed.
     smoothed: Option<f64>,
     samples: u32,
 }
 
 impl Pace {
-    fn follow(&mut self, now: Instant, work: Work, working: bool) {
+    fn follow(&mut self, now: Instant, work: Work, working: bool, compressing: bool) {
         // Only while this kind is being worked on: time paused, resting or with nothing of this
         // kind left doesn't count.
         if !working || work.left() <= 0.0 {
-            self.since = None;
+            self.under_way = None;
             return;
         }
-        let Some((since, done_then)) = self.since else {
-            self.since = Some((now, work.done));
+        let fresh = Measure::start(now, work, compressing);
+        let measure = self.under_way.get_or_insert(fresh);
+        let Some(took) = measure.follow(now, compressing) else {
             return;
         };
-        let took = now.duration_since(since);
-        if took < SAMPLE {
-            return;
-        }
-        self.since = Some((now, work.done));
+        let done_then = measure.done;
+        *measure = fresh;
         // Files taken off the list take their work with them: that measure is let go.
         if work.done < done_then {
             return;
@@ -194,8 +233,9 @@ impl Estimate {
                 ..Self::default()
             };
         }
-        for (pace, work) in self.paces.iter_mut().zip(reading.work) {
-            pace.follow(now, work, reading.working);
+        for (kind, pace) in self.paces.iter_mut().enumerate() {
+            let (work, compressing) = (reading.work[kind], reading.compressing[kind]);
+            pace.follow(now, work, reading.working, compressing);
         }
         self.now = self.shown_for(reading);
     }
@@ -292,6 +332,7 @@ mod tests {
                 reading: Reading {
                     round: Some(ids()[0]),
                     work: [Work { total, done: 0.0 }, Work::default()],
+                    compressing: [true, false],
                     files_done: 3,
                     working: true,
                     gathering: false,
@@ -346,6 +387,38 @@ mod tests {
         assert_eq!(round.go(1, 1000.0), None);
     }
 
+    /// Between two videos, with none compressing while the next one gets ready, nothing moves.
+    #[test]
+    fn getting_the_next_file_ready_doesnt_swell_it() {
+        let mut round = Round::new(3_600_000.0);
+        assert_eq!(round.go(600, 1000.0), Some(TimeLeft::Minutes(45)));
+        round.reading.compressing[0] = false;
+        for _ in 0..60 {
+            assert_eq!(round.go(1, 0.0), Some(TimeLeft::Minutes(45)));
+        }
+        round.reading.compressing[0] = true;
+        for _ in 0..120 {
+            assert_eq!(round.go(1, 1000.0), Some(TimeLeft::Minutes(45)));
+        }
+    }
+
+    /// Where every video takes as long to get ready as to compress, that time counts in full.
+    #[test]
+    fn time_getting_ready_is_part_of_the_pace() {
+        let mut round = Round::new(3_600_000.0);
+        for _ in 0..8 {
+            round.reading.compressing[0] = false;
+            round.go(60, 0.0);
+            round.reading.compressing[0] = true;
+            round.go(60, 1000.0);
+        }
+        // 3120 seconds of compressing left, and as many getting ready.
+        assert_eq!(round.estimate.time_left(), Some(TimeLeft::Hours(2)));
+        round.reading.compressing[0] = false;
+        round.go(60, 0.0);
+        assert_eq!(round.estimate.time_left(), Some(TimeLeft::Hours(2)));
+    }
+
     #[test]
     fn it_hides_near_the_end_and_comes_back_only_with_clearly_more() {
         // Under seven minutes' work.
@@ -390,6 +463,7 @@ mod tests {
                     done: 0.0,
                 },
             ],
+            compressing: [true, true],
             files_done: 10,
             working: true,
             gathering: false,
