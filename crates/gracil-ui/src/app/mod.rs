@@ -157,6 +157,10 @@ pub struct Gracil {
     looks: HashMap<u64, (Vec<PathBuf>, Option<Choice>)>,
     /// How many looks were started, to number the next one.
     looks_started: u64,
+    /// The first look of the latest intake, which can take several (one for each choice), and
+    /// whether any of them found files.
+    intake_from: u64,
+    intake_found: bool,
     /// Stop was pressed in this round of work: the files it set aside mean the list isn't all
     /// done, so the finished view has no check mark (ADR 0066).
     stopped_in_round: bool,
@@ -298,6 +302,8 @@ impl Gracil {
             downloading: HashSet::new(),
             looks: HashMap::new(),
             looks_started: 0,
+            intake_from: 0,
+            intake_found: false,
             stopped_in_round: false,
             last_problem: None,
         }
