@@ -20,16 +20,17 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-    Shell_NotifyIconGetRect, Shell_NotifyIconW,
+    NIN_SELECT, NINF_KEY, NOTIFY_ICON_MESSAGE, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DispatchMessageW, GetMessageW, HICON, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SM_CXSMICON,
-    SPI_SETCLIENTAREAANIMATION, SPI_SETHIGHCONTRAST, SetForegroundWindow, SetMenuDefaultItem,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP, WM_CONTEXTMENU,
-    WM_ENDSESSION, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WNDCLASSEXW, WS_OVERLAPPED,
+    DestroyMenu, DispatchMessageW, GetMessageW, HICON, KillTimer, MF_CHECKED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW,
+    SM_CXSMICON, SPI_SETCLIENTAREAANIMATION, SPI_SETHIGHCONTRAST, SetForegroundWindow,
+    SetMenuDefaultItem, SetTimer, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
+    WM_APP, WM_CONTEXTMENU, WM_ENDSESSION, WM_NULL, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSEXW, WS_OVERLAPPED,
 };
 
 use crate::wide;
@@ -100,6 +101,11 @@ const ICON_ID: u32 = 1;
 const ICON_MESSAGE: u32 = WM_APP + 1;
 /// The message asking the icon's thread to show the latest state.
 const REFRESH: u32 = WM_APP + 2;
+/// How often, and how many times, the icon is offered again to a taskbar that didn't take it, as
+/// happens while Windows is still starting.
+const RETRY: u32 = 1;
+const RETRY_EVERY_MS: u32 = 3_000;
+const TRIES: u32 = 20;
 /// Menu commands.
 const OPEN: usize = 1;
 const EXIT: usize = 2;
@@ -128,6 +134,13 @@ struct Current {
     icon: usize,
     /// Whether the taskbar has the icon now.
     added: bool,
+    /// The taskbar is being told about the icon, which can take it seconds. Windows may hand the
+    /// icon's window other messages meanwhile, and one that changes the icon waits its turn.
+    refreshing: bool,
+    /// The icon changed while the taskbar was being told.
+    again: bool,
+    /// How many more times to try, when the taskbar doesn't take the icon.
+    tries_left: u32,
     /// Gracil is leaving: the icon is gone and must not come back.
     gone: bool,
     light_taskbar: bool,
@@ -167,6 +180,9 @@ impl Tray {
                 tip: tip.to_owned(),
                 icon: 0,
                 added: false,
+                refreshing: false,
+                again: false,
+                tries_left: TRIES,
                 gone: false,
                 light_taskbar: crate::theme::light_taskbar(),
                 explorer_menu: false,
@@ -259,14 +275,10 @@ impl Tray {
         };
         let mut current = lock(shared);
         current.gone = true;
-        if current.added {
-            let data = icon_data(self.window as HWND);
-            // SAFETY: `data` is a valid, fully initialised description of the icon.
-            #[allow(unsafe_code)]
-            unsafe {
-                Shell_NotifyIconW(NIM_DELETE, &data)
-            };
-            current.added = false;
+        let added = std::mem::take(&mut current.added);
+        drop(current);
+        if added {
+            tell(NIM_DELETE, &icon_data(self.window as HWND));
         }
     }
 }
@@ -376,6 +388,15 @@ unsafe extern "system" fn window_procedure(
             refresh(window);
             0
         }
+        WM_TIMER if wparam == RETRY as usize => {
+            // SAFETY: stops this window's own timer.
+            #[allow(unsafe_code)]
+            unsafe {
+                KillTimer(window, RETRY as usize)
+            };
+            refresh(window);
+            0
+        }
         WM_SETTINGCHANGE if is_look_change(wparam, lparam) => {
             if let Some(shared) = SHARED.get() {
                 lock(shared).light_taskbar = crate::theme::light_taskbar();
@@ -395,7 +416,9 @@ unsafe extern "system" fn window_procedure(
         _ if message == TASKBAR_CREATED.load(Ordering::Relaxed) && message != 0 => {
             // File Explorer restarted and the taskbar forgot every icon.
             if let Some(shared) = SHARED.get() {
-                lock(shared).added = false;
+                let mut current = lock(shared);
+                current.added = false;
+                current.tries_left = TRIES;
             }
             refresh(window);
             0
@@ -510,47 +533,100 @@ fn refresh(window: HWND) {
     let Some(shared) = SHARED.get() else {
         return;
     };
-    let mut current = lock(shared);
-    if current.gone {
-        return;
+    loop {
+        let (state, light, tip, added) = {
+            let mut current = lock(shared);
+            if current.gone {
+                return;
+            }
+            if current.refreshing {
+                current.again = true;
+                return;
+            }
+            current.refreshing = true;
+            current.again = false;
+            let tip = current.tip.clone();
+            (current.state, current.light_taskbar, tip, current.added)
+        };
+        let icon = make_icon(state, light);
+        // Nothing is locked while the taskbar answers: a busy one would hold up Gracil's window.
+        let shown = icon.map(|icon| offer(window, icon, &tip, added));
+
+        let mut current = lock(shared);
+        current.refreshing = false;
+        let (Some(icon), Some(shown)) = (icon, shown) else {
+            return;
+        };
+        let previous = std::mem::replace(&mut current.icon, icon as usize);
+        // A taskbar that came back meanwhile has forgotten the icon; the next turn adds it.
+        current.added = shown;
+        let (gone, again) = (current.gone, current.again);
+        let retry = !shown && !again && current.tries_left > 0;
+        if shown {
+            current.tries_left = TRIES;
+        } else if retry {
+            current.tries_left -= 1;
+        }
+        drop(current);
+
+        if previous != 0 {
+            // SAFETY: the previous icon was made by `make_icon` and the taskbar no longer uses it.
+            #[allow(unsafe_code)]
+            unsafe {
+                DestroyIcon(previous as HICON)
+            };
+        }
+        if gone {
+            // Gracil left while the taskbar was being told.
+            tell(NIM_DELETE, &icon_data(window));
+            return;
+        }
+        if retry {
+            // SAFETY: a timer of this window, on its own thread, stopped when it fires.
+            #[allow(unsafe_code)]
+            unsafe {
+                SetTimer(window, RETRY as usize, RETRY_EVERY_MS, None)
+            };
+        }
+        if !again {
+            return;
+        }
     }
-    let Some(icon) = make_icon(current.state, current.light_taskbar) else {
-        return;
-    };
+}
+
+/// Gives `icon` to the taskbar. Says whether it took it.
+fn offer(window: HWND, icon: HICON, tip: &str, added: bool) -> bool {
     let mut data = icon_data(window);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = ICON_MESSAGE;
     data.hIcon = icon;
-    for (place, unit) in data
-        .szTip
-        .iter_mut()
-        .zip(current.tip.encode_utf16().take(127))
-    {
+    for (place, unit) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
         *place = unit;
     }
+    data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+    place(added, |message| tell(message, &data))
+}
+
+/// Changes the icon, or adds it when it isn't there. A slow taskbar can say it did neither and have
+/// the icon all the same, or have lost one it had, so when one way fails the other is tried.
+fn place(added: bool, mut tell: impl FnMut(NOTIFY_ICON_MESSAGE) -> bool) -> bool {
+    if added && tell(NIM_MODIFY) {
+        return true;
+    }
+    let there = tell(NIM_ADD) || (!added && tell(NIM_MODIFY));
+    if there {
+        tell(NIM_SETVERSION);
+    }
+    there
+}
+
+/// Tells the taskbar one thing about the icon.
+fn tell(message: NOTIFY_ICON_MESSAGE, data: &NOTIFYICONDATAW) -> bool {
     // SAFETY: `data` is a valid, fully initialised description of the icon, whose handle stays
     // alive until the taskbar has been given the next one.
     #[allow(unsafe_code)]
-    let shown = unsafe {
-        if current.added {
-            Shell_NotifyIconW(NIM_MODIFY, &data) != 0
-        } else if Shell_NotifyIconW(NIM_ADD, &data) != 0 {
-            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            Shell_NotifyIconW(NIM_SETVERSION, &data);
-            true
-        } else {
-            // No taskbar yet; it announces itself when it arrives.
-            false
-        }
-    };
-    current.added = shown;
-    let previous = std::mem::replace(&mut current.icon, icon as usize);
-    if previous != 0 {
-        // SAFETY: the previous icon was made by `make_icon` and the taskbar no longer uses it.
-        #[allow(unsafe_code)]
-        unsafe {
-            DestroyIcon(previous as HICON)
-        };
+    unsafe {
+        Shell_NotifyIconW(message, data) != 0
     }
 }
 
@@ -631,4 +707,40 @@ fn lock(shared: &Shared) -> MutexGuard<'_, Current> {
         .current
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the taskbar is told when it says yes only to `takes`, and whether the icon is there.
+    fn told(added: bool, takes: &[NOTIFY_ICON_MESSAGE]) -> (Vec<NOTIFY_ICON_MESSAGE>, bool) {
+        let mut told = Vec::new();
+        let there = place(added, |message| {
+            told.push(message);
+            takes.contains(&message)
+        });
+        (told, there)
+    }
+
+    #[test]
+    fn the_icon_is_placed_whatever_the_taskbar_remembers() {
+        assert_eq!(told(true, &[NIM_MODIFY]), (vec![NIM_MODIFY], true));
+        assert_eq!(
+            told(false, &[NIM_ADD]),
+            (vec![NIM_ADD, NIM_SETVERSION], true)
+        );
+        assert_eq!(
+            told(true, &[NIM_ADD]),
+            (vec![NIM_MODIFY, NIM_ADD, NIM_SETVERSION], true),
+            "the taskbar lost it"
+        );
+        assert_eq!(
+            told(false, &[NIM_MODIFY]),
+            (vec![NIM_ADD, NIM_MODIFY, NIM_SETVERSION], true),
+            "it was there after all"
+        );
+        assert!(!told(false, &[]).1);
+        assert!(!told(true, &[]).1);
+    }
 }
