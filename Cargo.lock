@@ -2101,6 +2101,7 @@ version = "1.2.1-dev"
 dependencies = [
  "exoquant",
  "image",
+ "moxcms",
  "oxipng",
  "pulp",
  "rayon",

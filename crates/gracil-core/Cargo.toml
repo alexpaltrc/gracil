@@ -12,6 +12,7 @@ authors.workspace = true
 [dependencies]
 exoquant.workspace = true
 image.workspace = true
+moxcms.workspace = true
 oxipng.workspace = true
 pulp.workspace = true
 rayon.workspace = true

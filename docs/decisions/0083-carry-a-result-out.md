@@ -11,7 +11,7 @@ with a gesture everyone already knows, takes that step away.
 
 1. **A file that is done can be dragged out of the window**, from its ring or its row in the
    list, the way a file is dragged out of File Explorer. The ring of a finished list carries
-   every file that was put in place. It works in the main window and the mini-window.
+   every file that was put in place and is still there. It works in the main window and the mini-window.
 2. **Windows leads the drag** (`SHDoDragDrop`), with its own picture of the files, so it looks
    and behaves exactly like dragging from File Explorer, and whatever accepts files accepts them.
 3. **Only a copy is offered.** The file stays where Gracil put it, so no drop can lose it.

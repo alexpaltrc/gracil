@@ -15,6 +15,20 @@ fn formats_are_known_by_their_first_bytes() {
     assert_eq!(Format::sniff(&[0xff, 0xd8, 0xff, 0xe0]), Format::Jpeg);
     assert_eq!(Format::sniff(b"\x89PNG\r\n\x1a\n...."), Format::Png);
     assert_eq!(Format::sniff(b"\0\0\0\x18ftypheic"), Format::Heif);
+    assert_eq!(
+        Format::sniff(b"\0\0\0\x1cftypMiHE\0\0\0\0miafMiHBmif1"),
+        Format::Heif,
+        "known by what it is compatible with"
+    );
+    assert_eq!(
+        Format::sniff(b"\0\0\0\x1cftypavis\0\0\0\0avifmif1msf1"),
+        Format::Moving
+    );
+    assert_eq!(
+        Format::sniff(b"\0\0\0\x14ftypqt  \0\0\0\0qt  heic"),
+        Format::Unknown,
+        "a video with a picture's name"
+    );
     assert_eq!(Format::sniff(b"RIFF\0\0\0\0WEBPVP8 "), Format::WebP);
     assert_eq!(Format::sniff(b"II*\0...."), Format::Other);
     assert_eq!(Format::sniff(b"BM......"), Format::Other);

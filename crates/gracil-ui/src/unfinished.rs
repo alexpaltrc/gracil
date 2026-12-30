@@ -87,7 +87,9 @@ fn keep(generation: u64, list: &[Unfinished]) {
 }
 
 fn read(path: &Path) -> Vec<Unfinished> {
-    let text = fs::read_to_string(path).unwrap_or_default();
+    // One damaged name never costs the rest of the list.
+    let bytes = fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
     text.lines()
         .filter_map(|line| {
             let (choice, path) = line.split_once('\t')?;
@@ -165,6 +167,15 @@ mod tests {
         assert!(!path.exists());
         write(&path, &[]).unwrap();
         assert!(read(&path).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_name_never_costs_the_rest_of_the_list() {
+        let dir = fresh_dir("bytes");
+        let path = dir.join(FILE);
+        fs::write(&path, b"copy\tC:\\\xff.mp4\ncopy\tC:\\a.mp4\n").unwrap();
+        assert!(read(&path).iter().any(|f| f.path == Path::new(r"C:\a.mp4")));
         fs::remove_dir_all(dir).unwrap();
     }
 

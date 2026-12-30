@@ -18,7 +18,7 @@ use gracil_core::encode::JobControl;
 use gracil_core::images::{self, ImageError, PreparedImage};
 use gracil_core::leftovers;
 use gracil_core::media::{self, Kind};
-use gracil_core::output::{replace_original, save_as_new};
+use gracil_core::output::{self, replace_original, save_as_new};
 use gracil_core::plan::output_extension;
 use gracil_core::toolchain;
 use tracing::{error, info, warn};
@@ -30,6 +30,8 @@ use crate::hints;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     NoVideo,
+    /// A video with a transparent background, which the result couldn't keep (ADR 0098).
+    Transparent,
     Unreadable,
     CouldNotCompress,
     NotSmaller,
@@ -727,6 +729,7 @@ fn video_outcome(
             warn!(error = %e, "compression failed");
             Outcome::Failed(match e {
                 CompressError::NoVideo => Failure::NoVideo,
+                CompressError::Transparent => Failure::Transparent,
                 CompressError::Probe(_) => Failure::Unreadable,
                 CompressError::Io(_) => Failure::CouldNotSave,
                 CompressError::Failed(_)
@@ -885,11 +888,13 @@ fn place_now(
     original: Snapshot,
     choice: Choice,
 ) -> Result<PathBuf, Failure> {
-    if !source.exists() {
+    let gone = !source.exists();
+    if gone && choice == Choice::Replace {
         warn!("the file is no longer there");
         return Err(Failure::Gone);
     }
-    if !original.unchanged(source) {
+    // Without its original, the result may be all that is left of it: a copy can still be saved.
+    if !gone && !original.unchanged(source) {
         warn!("the file changed after it was compressed");
         discard(temp);
         give_back(source, original);
@@ -948,11 +953,10 @@ fn placing_failure(error: &io::Error, source: &Path) -> Failure {
     }
 }
 
-/// Deletes a result the user did not keep, here and now. The original is never involved.
+/// Deletes a result the user did not keep, here and now, or shortly after if another program has it
+/// open. The original is never involved.
 pub fn discard(temp: &Path) {
-    if let Err(error) = fs::remove_file(temp) {
-        warn!(%error, ?temp, "could not remove an unused result");
-    }
+    output::tidy(temp);
 }
 
 /// Deletes a result nobody chose for away from the window, which a slow drive would otherwise
@@ -1081,6 +1085,7 @@ mod tests {
             Failure::Changed,
             Failure::Animated,
             Failure::Hdr,
+            Failure::Transparent,
         ] {
             assert!(!Outcome::Failed(failure).can_retry(), "{failure:?}");
         }
@@ -1110,6 +1115,44 @@ mod tests {
             placer_for(drive(r"E:\a.mp4")),
             placer_for(drive(r"F:\a.mp4"))
         ));
+    }
+
+    #[test]
+    fn a_copy_is_saved_even_without_its_original() {
+        let dir = gracil_core::testing::fresh_dir("gone");
+        let (source, temp) = (dir.join("a.mp4"), dir.join("a.mp4.gracil-1.part"));
+        fs::write(&source, "original").unwrap();
+        fs::write(&temp, "small").unwrap();
+        let original = Snapshot::of(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        let place = |choice| place_now(&temp, &source, &"mp4".into(), original, choice);
+
+        assert_eq!(place(Choice::Replace), Err(Failure::Gone));
+        assert!(temp.exists());
+        let copy = place(Choice::SaveCopy);
+        assert_eq!(copy, Ok(dir.join("Gracil-a.mp4")));
+        assert_eq!(fs::read(copy.unwrap()).unwrap(), b"small");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_result_another_program_has_open_goes_once_it_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = gracil_core::testing::fresh_dir("discard");
+        let temp = dir.join("a.mp4.gracil-1.part");
+        fs::write(&temp, "small").unwrap();
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&temp)
+            .unwrap();
+        discard(&temp);
+        assert!(temp.exists());
+        drop(held);
+        output::finish_tidying(Duration::from_secs(5));
+        assert!(!temp.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

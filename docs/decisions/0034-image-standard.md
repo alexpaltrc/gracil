@@ -12,7 +12,9 @@ whole list (item 13) were built 2026-10-04.* *Superseded in part by ADR 0040 (20
 images no longer go before waiting videos; they compress beside the video being compressed
 (item 13). *Updated 2026-10-15 by [ADR 0068](0068-images-sooner.md):* the same choices, made
 sooner: a result is measured only when it can be kept, palettes are made as they are needed, and
-the SSIMULACRA2 code lives inside Gracil, scoring to the same bit (items 4–6, 8, 9 and 12).
+the SSIMULACRA2 code lives inside Gracil, scoring to the same bit (items 4–6, 8, 9 and 12). *Added to 2026-12-30 by
+[ADR 0097](0097-photos-with-movement.md):* a photo with movement keeps its video (items 1, 10 and
+11).
 
 **Context.** Images follow the video standard (ADR 0028, 0029, 0033): a file's first compression
 looks the same as the original; when that would not be clearly smaller, the file was already
@@ -26,15 +28,16 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
 
 1. **Formats.** A PNG stays a PNG. Every other image becomes a JPEG and keeps its name. An image
    with transparency that is not a PNG becomes a PNG. Not accepted: animated images (GIF,
-   animated PNG, animated WebP; a future plan), camera RAW, JPEG XL. Those are left exactly
-   as they are, with the quiet "!" and the reason.
+   animated PNG, animated WebP, animated AVIF; a future plan), TIFF files with several pages
+   (only the first would be kept), TIFF files in printing colors (CMYK; they are read without
+   their color profile, so the colors would change), camera RAW, JPEG XL. Those are left exactly as they are, with the quiet "!" and the reason.
 
    | Opened | Saved as |
    |---|---|
    | JPEG (`.jpg`, `.jpeg`, `.jpe`, `.jfif`) | JPEG, same name |
    | PNG (`.png`) | PNG, same name |
    | HEIC, HEIF, AVIF, WebP, TIFF, BMP | `.jpg`, or `.png` with transparency |
-   | GIF, animated PNG or WebP, JPEG XL, camera RAW | not compressed: the quiet "!" |
+   | GIF, animated PNG, WebP or AVIF, TIFF with several pages or in CMYK, JPEG XL, camera RAW | not compressed: the quiet "!" |
 
    An image is known by its extension; what it holds is then read from its first bytes, so a HEIC
    photo named `.jpg` is still read as HEIC. A picture stored as true HDR also gets the
@@ -101,9 +104,14 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
     and location (EXIF), descriptions and captions (XMP, IPTC), the orientation and the color
     profile are carried over. jpegli keeps the color profile but not EXIF, XMP or IPTC, so Gracil
     copies them into the result itself. An image that Gracil turns upright itself (every format
-    but JPEG) has its EXIF orientation set to "upright", so viewers do not turn it a second time.
+    but JPEG) has its orientation set to "upright" in both EXIF and XMP, so viewers do not turn it a second
+    time. From HEIC, AVIF and WebP, EXIF and XMP are carried; from a TIFF, whose own directory is
+    where EXIF data lives, the entries that describe the picture are written anew, with its XMP.
+    EXIF data over the 64 KB a JPEG segment holds loses its thumbnail and its largest values
+    (usually the camera's private notes) and keeps the rest; an XMP packet over that is left out.
     The orientation must survive: jpegli keeps a photo's pixels as stored, so without it a photo taken upright would
-    show sideways. A Display P3 photo stays Display P3 through its profile.
+    show sideways. A Display P3 photo stays Display P3 through its profile. A HEIC or AVIF that only
+    names those colors by their number (`nclx`), without a profile, gets one in the result.
 
 11. **HDR.** A photo with an HDR gain map (recent iPhones and Android phones) becomes its normal
     picture: the result looks as the photo does on most screens, without the extra brightness on

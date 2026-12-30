@@ -86,9 +86,10 @@ impl Gracil {
                 None => ask.push(job.path.clone()),
             }
         }
-        self.look_through(copies, None, Some(Choice::SaveCopy), cx);
-        self.look_through(replacements, None, Some(Choice::Replace), cx);
-        self.look_through(ask, None, None, cx);
+        self.start_intake();
+        self.start_look(copies, None, Some(Choice::SaveCopy), cx);
+        self.start_look(replacements, None, Some(Choice::Replace), cx);
+        self.start_look(ask, None, None, cx);
     }
 
     /// Adds what was asked for, and shows the window when the request wants it. Each new file
@@ -123,13 +124,14 @@ impl Gracil {
     /// files, since there can be thousands of them.
     pub fn continue_unfinished(&mut self, cx: &mut Context<Self>) {
         let offered = std::mem::take(&mut self.offered);
+        self.start_intake();
         for choice in [None, Some(Choice::Replace), Some(Choice::SaveCopy)] {
             let paths: Vec<PathBuf> = offered
                 .iter()
                 .filter(|file| file.choice == choice)
                 .map(|file| file.path.clone())
                 .collect();
-            self.look_through(paths, None, choice, cx);
+            self.start_look(paths, None, choice, cx);
         }
     }
 
@@ -144,19 +146,58 @@ impl Gracil {
         choice: Option<Choice>,
         cx: &mut Context<Self>,
     ) {
+        if !paths.is_empty() {
+            self.start_intake();
+            self.start_look(paths, only, choice, cx);
+        }
+    }
+
+    /// The looks started from now on belong together: whether anything was found is said once,
+    /// for all of them.
+    fn start_intake(&mut self) {
+        self.no_files_found = None;
+        self.intake_from = self.looks_started + 1;
+        self.intake_found = false;
+    }
+
+    fn start_look(
+        &mut self,
+        paths: Vec<PathBuf>,
+        only: Option<Kind>,
+        choice: Option<Choice>,
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
             return;
         }
-        self.no_files_found = None;
-        self.gathering += 1;
         let stops = self.stops;
-        self.looks_started += 1;
-        let look = self.looks_started;
-        // Kept while the look goes on: if Gracil closes first, it is carried on with next time.
-        self.looks.insert(look, (paths.clone(), choice));
+        let look = self.number_look(paths.clone(), choice);
         Self::follow(work::gather(paths, only), cx, move |this, found, cx| {
             this.act(cx, |this, cx| this.on_found(stops, look, choice, found, cx));
         });
+    }
+
+    /// Keeps what a look goes through while it goes on: if Gracil closes first, it is carried on
+    /// with next time.
+    fn number_look(&mut self, paths: Vec<PathBuf>, choice: Option<Choice>) -> u64 {
+        self.gathering += 1;
+        self.looks_started += 1;
+        self.looks.insert(self.looks_started, (paths, choice));
+        self.looks_started
+    }
+
+    /// A look is over: once all of the latest intake are and none found files, that is said.
+    fn look_done(&mut self, look: u64, found_files: bool) {
+        self.looks.remove(&look);
+        self.gathering = self.gathering.saturating_sub(1);
+        if look < self.intake_from {
+            return;
+        }
+        self.intake_found |= found_files;
+        let looking = self.looks.keys().any(|&look| look >= self.intake_from);
+        if !looking && !self.intake_found {
+            self.no_files_found = Some(look);
+        }
     }
 
     pub(super) fn on_found(
@@ -167,9 +208,6 @@ impl Gracil {
         found: work::Found,
         cx: &mut Context<Self>,
     ) {
-        if matches!(found, work::Found::Done { .. }) {
-            self.looks.remove(&look);
-        }
         if stops != self.stops {
             // Started before Stop: what it finds is kept to carry on with later, not compressed.
             match found {
@@ -178,17 +216,17 @@ impl Gracil {
                         .into_iter()
                         .map(|(path, _)| Unfinished { path, choice }),
                 ),
-                work::Found::Done { .. } => self.abandoned = self.abandoned.saturating_sub(1),
+                work::Found::Done { .. } => {
+                    self.looks.remove(&look);
+                    self.abandoned = self.abandoned.saturating_sub(1);
+                }
             }
             return;
         }
         let files = match found {
             work::Found::Files(files) => files,
             work::Found::Done { found_files } => {
-                self.gathering = self.gathering.saturating_sub(1);
-                if !found_files && look == self.looks_started {
-                    self.no_files_found = Some(look);
-                }
+                self.look_done(look, found_files);
                 if self.gathering == 0
                     && !self.queue.is_empty()
                     && let Some(empty_look) = self.no_files_found
@@ -401,7 +439,7 @@ impl Gracil {
     /// Clear, from the open list: a list that will be empty folds away first, with its files.
     pub fn clear_open(&mut self, cx: &mut Context<Self>) {
         if self.queue.jobs().iter().all(|job| self.can_remove(job)) {
-            self.emptying = Some(self.queue.len());
+            self.emptying = Some(self.queue.jobs().iter().map(|job| job.id).collect());
             self.list_open = false;
         } else {
             self.clear(false, cx);
@@ -410,7 +448,10 @@ impl Gracil {
 
     /// The list has folded away. Files added meanwhile keep it.
     pub fn list_folded(&mut self, cx: &mut Context<Self>) {
-        if self.emptying.take() == Some(self.queue.len()) {
+        let Some(files) = self.emptying.take() else {
+            return;
+        };
+        if files.iter().eq(self.queue.jobs().iter().map(|job| &job.id)) {
             self.clear(false, cx);
         }
     }
@@ -469,6 +510,35 @@ impl Gracil {
             if self.mini_is_open() {
                 self.problem_in_mini = Some(id);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+    use crate::text::{Language, Text};
+
+    /// Carrying on with unfinished files looks for those of each choice on their own.
+    #[test]
+    fn nothing_found_is_said_only_when_no_look_of_an_intake_found_any() {
+        let said = |found: [bool; 2], first: usize| {
+            let mut gracil = Gracil::new(Text::get(Language::English), Settings::default());
+            gracil.start_intake();
+            let looks = [None, Some(Choice::Replace)]
+                .map(|choice| gracil.number_look(vec![PathBuf::from("a.jpg")], choice));
+            for at in [first, 1 - first] {
+                assert_eq!(gracil.no_files_found, None, "still looking");
+                gracil.look_done(looks[at], found[at]);
+            }
+            assert_eq!((gracil.gathering, gracil.looks.len()), (0, 0));
+            gracil.no_files_found.is_some()
+        };
+        for first in [0, 1] {
+            assert!(!said([true, false], first));
+            assert!(!said([false, true], first));
+            assert!(said([false, false], first));
         }
     }
 }

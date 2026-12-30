@@ -527,12 +527,18 @@ out-of-space conditions, replacement errors, invalid output and interrupted fina
 
 The source must remain recoverable if final replacement fails. This is a hard requirement.
 
+FFmpeg also exits successfully after skipping what it can't read, and the result lasts as long as
+the original, so it is told to fail when more than a tenth of a stream is unreadable
+(`-max_error_rate`). The length compared is that of what a result can keep: picture subtitles or
+data that go on after the picture and the sound are left out of it.
+
 *Update (ADR 0064):* the original's size and last-changed time are noted when Gracil starts on it
 and checked again before it is replaced; if either changed, the result is deleted and the
 original left as it is. A read-only original is never replaced and its read-only mark is never
-cleared; the result stays for Save copy. Results are put in place one at a time, in the order
-chosen. A tool that says nothing for five minutes (ten for the quality measure above 4K) is
-stopped and the next way of compressing tried.
+cleared; the result stays for Save copy. If the original is no longer there, it
+can't be replaced, but Save copy still saves the result where the original was. Results are put in
+place one at a time, in the order chosen. A tool that says nothing, or stops advancing, for
+five minutes (ten for a video above 4K) is stopped and the next way of compressing tried.
 
 # 40. Compress and save a copy
 
@@ -592,10 +598,10 @@ human-readable explanation without muxer terminology.
 
 # 45. Containers
 
-Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2). Every output is an MP4,
-whatever the source format, carrying HEVC video and audio plus whatever metadata and additional
-streams MP4 can hold (ADR 0012). Replacing a video from another format puts the `.mp4` in its
-place, with the same stem.
+Aim for wide compatibility: any video FFmpeg can read is accepted (§77.2), except one with a
+transparent background (ADR 0098). Every output is an MP4, whatever the source format, carrying
+HEVC video and audio plus whatever metadata and additional streams MP4 can hold (ADR 0012).
+Replacing a video from another format puts the `.mp4` in its place, with the same stem.
 
 # 46. Progress
 
@@ -837,7 +843,8 @@ It has its own name, icons with an amber "Dev" band, data and place in Windows (
 
 Settings stay intentionally small. In the tray menu, **File Explorer integration** groups **Show mini-window when compressing from
 File Explorer** (off for new installations), **Show Gracil in Send to** (ADR 0050, ADR 0058), on by default, and **Show Gracil in File Explorer's menu…** (ADR 0058),
-off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. Do not add GPU/CPU/codec
+off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. The menu's last line
+is the version, in gray and not clickable, and the only place in the app that shows it (ADR 0099). Do not add GPU/CPU/codec
 selection, bitrate, FFmpeg arguments, thread count or advanced encoder configuration.
 
 In the main window, requested by the product owner: **New files**, a control showing the current default, opening to **Replace · Ask ·
@@ -974,7 +981,7 @@ What Gracil reads, and what it writes (videos: §77.2):
 | JPEG (`.jpg`, `.jpeg`, `.jpe`, `.jfif`) | JPEG, same name |
 | PNG (`.png`) | PNG, same name |
 | HEIC, HEIF, AVIF, WebP, TIFF (`.tif`, `.tiff`), BMP | JPEG (`.jpg`), or PNG with transparency |
-| GIF, animated PNG or WebP, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed; the file says why |
+| GIF, animated PNG, WebP or AVIF, TIFF with several pages or in CMYK, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed; the file says why |
 
 Every JPEG is encoded by jpegli; libjpeg-turbo, built into jpegli, only reads JPEG. Images are
 read inside Gracil and by a hidden FFmpeg; no window ever opens.
@@ -1012,12 +1019,18 @@ The decisions (ADR 0034 unless named):
 3. **What is accepted**:
    - An image with transparency that is not a PNG (a WebP, TIFF, HEIC or AVIF, for example)
      becomes a PNG, so its transparency is kept (ADR 0048 for HEIF and AVIF).
-   - **Animated images** (GIF, animated PNG, animated WebP) are not supported: they are neither
-     photo nor video, and are left exactly as they are.
+   - **Animated images** (GIF, animated PNG, animated WebP, animated AVIF or HEIF) are not
+     supported: they are neither photo nor video, and are left exactly as they are.
+   - **TIFF files with several pages** are not accepted: a JPEG holds one picture, and the other
+     pages would be lost. Nor are TIFF files in **printing colors** (CMYK): their colors would
+     change.
    - **Camera RAW** files are not accepted: they are a photographer's negative, and turning one
      into a JPEG is developing it, not compressing it.
    - **JPEG XL** files are not accepted either: the format never became common, and whoever made
      one already has a well-compressed image.
+   - A JPEG with a **video after its picture** (a photo with movement, as many phones take) keeps
+     that video as it is; a HEIC with one inside is not accepted, since it would be lost
+     (ADR 0097).
    - A gain-map photo becomes its normal picture; true HDR (PQ, HLG) is left as it is; there is
      no size limit.
 4. **The engine**: the JPEG encoder is jpegli only, built by Gracil from Google's official
@@ -1042,7 +1055,12 @@ What Gracil reads, and what it writes (ADR 0012):
 
 These are the extensions offered by the file picker and File Explorer's menu
 (`media::VIDEO_EXTENSIONS`). Any other file dropped on the window that is not a known image is
-handed to FFmpeg as a video and tried, never rejected up front (§2).
+handed to FFmpeg as a video and tried, never rejected up front (§2). When what follows the last
+dot is only a number or holds a space, it is part of the name and is kept: `Meeting 12.05` becomes
+`Meeting 12.05.mp4`.
+
+A video whose picture lets what is behind it show is left as it is, because the result couldn't
+keep that (ADR 0098).
 
 # 77.3 Asked for after the plan
 

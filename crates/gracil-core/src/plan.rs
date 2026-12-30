@@ -89,6 +89,51 @@ pub fn attempts(capabilities: Capabilities) -> Vec<Attempt> {
     }
 }
 
+/// [`attempts`] for the video `info` describes. Frames decoded on the card go to its encoder as
+/// they are, and a picture with more color detail than 4:2:0 would come out as a kind of HEVC many
+/// phones, televisions and browsers can't play: those are decoded on the processor, where they are
+/// converted first.
+pub fn attempts_for(capabilities: Capabilities, info: &MediaInfo) -> Vec<Attempt> {
+    let fuller_color = info
+        .streams
+        .iter()
+        .filter(|stream| stream.kind == StreamKind::Video && !stream.attached_pic)
+        .filter_map(|stream| stream.pixel_format.as_deref())
+        .any(|format| !standard::is_420(format));
+    let mut list = attempts(capabilities);
+    list.retain(|attempt| !(attempt.hw_decode && fuller_color));
+    list
+}
+
+/// How an attempt failed, which says whether another one is worth its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Before anything was encoded, or the tool stopped answering.
+    Nowhere,
+    /// With part of the video already encoded.
+    Partway,
+    /// The tool said it ended well, but the result isn't the whole video.
+    Incomplete,
+}
+
+/// Which of `attempts` comes after the one at `at` failed, if any is worth trying.
+pub fn after_failure(attempts: &[Attempt], at: usize, failure: Failure) -> Option<usize> {
+    let failed = attempts.get(at)?;
+    let next = match failure {
+        _ if failed.hw_decode => at + 1,
+        Failure::Nowhere => at + 1,
+        // The card gave up in the middle (its driver was reset, another program took its
+        // memory): the processor does it instead. Another try on the card would likely end the
+        // same way after just as long.
+        Failure::Partway if failed.encoder != VideoEncoder::X265 => attempts
+            .iter()
+            .position(|attempt| attempt.encoder == VideoEncoder::X265)?,
+        // The source itself is damaged there: any other attempt would stop at the same place.
+        Failure::Partway | Failure::Incomplete => return None,
+    };
+    (next < attempts.len()).then_some(next)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamAction {
     /// With the frame rate it leaves with; `None` keeps the source's.
@@ -191,6 +236,7 @@ impl EncodePlan {
 
         push(&["-hide_banner", "-nostdin", "-v", "error", "-nostats"]);
         push(&["-progress", "pipe:1", "-y"]);
+        push(&["-max_error_rate", MAX_ERROR_RATE]);
         // Keep the pixels as recorded and carry the rotation over as metadata (spec §41). It also
         // keeps a rotation filter from running on GPU frames, which it cannot do.
         push(&["-noautorotate"]);
@@ -356,7 +402,18 @@ pub(crate) fn video_codec_args(
         .collect()
 }
 
+/// How much of a stream may be unreadable before FFmpeg gives up on the file. With its own limit,
+/// two thirds, a file with half its picture missing (a download cut short, a failing drive) still
+/// ends as a success that lasts as long as the original. A few damaged seconds do pass: they look
+/// the same in the original.
+const MAX_ERROR_RATE: &str = "0.1";
+
 const TEXT_SUBTITLES: [&str; 6] = ["mov_text", "subrip", "srt", "ass", "ssa", "webvtt"];
+
+/// Whether a result can hold `stream`, as it is or converted.
+pub(crate) fn can_keep(stream: &Stream) -> bool {
+    stream_action(stream, Preservation::Full).is_some()
+}
 
 /// What to do with one source stream, or `None` to leave it out.
 fn stream_action(stream: &Stream, preservation: Preservation) -> Option<StreamAction> {
@@ -412,6 +469,7 @@ mod tests {
             duration: None,
             streams,
             tag_keys: Vec::new(),
+            still_picture: false,
         }
     }
 
@@ -443,6 +501,36 @@ mod tests {
             capabilities(HardwareLevel::Full),
             standard::fallback_level(attempt.encoder),
         )
+    }
+
+    #[test]
+    fn a_card_that_gives_up_midway_leaves_the_video_to_the_processor() {
+        use Failure::*;
+        for encoder in [
+            VideoEncoder::Nvenc,
+            VideoEncoder::Qsv,
+            VideoEncoder::Amf,
+            VideoEncoder::X265,
+        ] {
+            let attempts = attempts(Capabilities {
+                encoder,
+                ..capabilities(HardwareLevel::Full)
+            });
+            let last = attempts.len() - 1;
+            for (at, attempt) in attempts.iter().enumerate() {
+                let next = |failure| after_failure(&attempts, at, failure);
+                let one_more = (at < last).then_some(at + 1);
+                assert_eq!(next(Nowhere), one_more, "{attempt:?}");
+                let on_card = attempt.encoder != VideoEncoder::X265;
+                let (partway, incomplete) = match (attempt.hw_decode, on_card) {
+                    (true, _) => (one_more, one_more),
+                    (false, true) => (Some(last), None),
+                    (false, false) => (None, None),
+                };
+                assert_eq!(next(Partway), partway, "{attempt:?}");
+                assert_eq!(next(Incomplete), incomplete, "{attempt:?}");
+            }
+        }
     }
 
     fn actions(plan: &EncodePlan) -> Vec<(u32, StreamAction)> {
@@ -718,6 +806,30 @@ mod tests {
         assert!(!list[1].hw_decode);
         assert_eq!(list[3].encoder, VideoEncoder::X265);
         assert_eq!(list[3].preservation, Preservation::Essential);
+    }
+
+    #[test]
+    fn fuller_color_is_never_decoded_on_the_card() {
+        let caps = capabilities(HardwareLevel::Full);
+        let with = |format: Option<&str>| {
+            let mut video = stream(0, StreamKind::Video, "h264");
+            video.pixel_format = format.map(str::to_owned);
+            attempts_for(caps, &info(vec![video]))
+        };
+        for format in ["yuv444p", "yuv422p10le", "yuvj422p", "gbrp"] {
+            let list = with(Some(format));
+            assert_eq!(list.len(), 3, "{format}");
+            assert!(list.iter().all(|a| !a.hw_decode), "{format}");
+        }
+        for format in ["yuv420p", "yuvj420p", "yuv420p10le", "yuv420p12le", "nv12"] {
+            assert_eq!(with(Some(format)), attempts(caps), "{format}");
+        }
+        assert_eq!(with(None), attempts(caps));
+        // A cover never goes through the card's encoder.
+        let mut art = cover(1, "mjpeg");
+        art.pixel_format = Some("yuvj444p".to_owned());
+        let list = attempts_for(caps, &info(vec![stream(0, StreamKind::Video, "h264"), art]));
+        assert_eq!(list, attempts(caps));
     }
 
     #[test]

@@ -15,12 +15,13 @@ use crate::capabilities::{Capabilities, Decoders};
 use crate::encode::{self, EncodeOutcome, JobControl};
 use crate::leftovers;
 use crate::naming;
-use crate::plan::{self, Attempt, EncodePlan};
+use crate::plan::{self, Attempt, EncodePlan, Failure};
 use crate::probe::{self, MediaInfo, ProbeError, StreamKind};
 use crate::progress::fraction;
 use crate::search::{self, Found};
 use crate::share;
 use crate::toolchain::{self, Resolved, Toolchain};
+use crate::transparency;
 
 /// A ready FFmpeg and what it can do on this computer, and jpegli for photos. Built once per
 /// process.
@@ -88,6 +89,9 @@ pub enum CompressError {
     Probe(#[from] ProbeError),
     #[error("the file has no video")]
     NoVideo,
+    /// What is behind shows through it, and the result couldn't keep that (ADR 0098).
+    #[error("the video has a transparent background")]
+    Transparent,
     #[error("could not create the temporary file")]
     Io(#[from] io::Error),
     #[error("cancelled")]
@@ -139,8 +143,13 @@ pub fn prepare(
     on_update(Update {
         fraction: fraction(Duration::ZERO, info.duration),
     });
+    match transparency::is_transparent(&engine.toolchain, source, &info, control) {
+        None => return Err(CompressError::Cancelled),
+        Some(true) => return Err(CompressError::Transparent),
+        Some(false) => {}
+    }
     let capabilities = engine.capabilities;
-    let found = match plan::attempts(capabilities).first() {
+    let found = match plan::attempts_for(capabilities, &info).first() {
         None => Found::Fallback,
         Some(&first) => {
             let level = Found::Fallback.level_for(first.encoder);
@@ -156,7 +165,7 @@ pub fn prepare(
     }
 }
 
-/// The second stage: compresses a video [`prepare`] got ready, trying each [`plan::attempts`]
+/// The second stage: compresses a video [`prepare`] got ready, trying each [`plan::attempts_for`]
 /// step until one produces a valid file.
 pub fn compress_prepared(
     engine: &Engine,
@@ -175,6 +184,9 @@ pub fn compress_prepared(
     result
 }
 
+/// How FFmpeg says there is no room left on the drive.
+const DRIVE_FULL: &str = "No space left on device";
+
 fn run_attempts(
     engine: &Engine,
     source: &Path,
@@ -187,7 +199,7 @@ fn run_attempts(
     let capabilities = engine.capabilities;
 
     let mut last_error = String::new();
-    let attempts = plan::attempts(capabilities);
+    let attempts = plan::attempts_for(capabilities, info);
     let mut next = 0;
     // A tool can fail because the computer slept under it (a graphics card that was reset, a
     // drive that went away for a moment): that attempt is given its try again, once (ADR 0063).
@@ -210,7 +222,7 @@ fn run_attempts(
             });
         });
 
-        let (error, made_progress) = match outcome {
+        let (error, failure) = match outcome {
             EncodeOutcome::Cancelled => return Err(CompressError::Cancelled),
             EncodeOutcome::Finished => match validate(&engine.toolchain, temp, info, control) {
                 Ok(size) => {
@@ -220,29 +232,36 @@ fn run_attempts(
                         attempt,
                     });
                 }
-                Err(error) => (error, true),
+                // Stopped while the result was being checked: that isn't a failure.
+                Err(_) if control.is_cancelled() => return Err(CompressError::Cancelled),
+                Err(error) => (error, Failure::Incomplete),
             },
             EncodeOutcome::Failed {
                 error,
                 made_progress,
-            } => (error, made_progress),
+            } if made_progress => (error, Failure::Partway),
+            EncodeOutcome::Failed { error, .. } => (error, Failure::Nowhere),
             // A tool that went silent is taken as a stuck encoder or card, never as a damaged
             // source: the next attempt is tried, as after a graphics card's failure (ADR 0064).
-            EncodeOutcome::Stalled => ("the encoder stopped answering".to_owned(), false),
+            EncodeOutcome::Stalled => {
+                ("the encoder stopped answering".to_owned(), Failure::Nowhere)
+            }
         };
-        warn!(?attempt, %error, made_progress, "attempt failed");
+        warn!(?attempt, %error, ?failure, "attempt failed");
         last_error = error;
         if share::sleeps() != sleeps && !tried_again {
             info!("the computer slept during the attempt; trying it again");
             tried_again = true;
             continue;
         }
-        // A failure partway through a software decode means the source itself is damaged there;
-        // the next attempt would stop at the same place after just as long.
-        if made_progress && !attempt.hw_decode {
+        // Any other attempt would fill the drive again.
+        if last_error.contains(DRIVE_FULL) {
             break;
         }
-        next += 1;
+        match plan::after_failure(&attempts, next, failure) {
+            Some(after) => next = after,
+            None => break,
+        }
     }
     Err(CompressError::Failed(last_error))
 }

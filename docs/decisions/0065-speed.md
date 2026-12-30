@@ -19,6 +19,11 @@ longer kept in memory only: they are written to `hints.txt` in the data folder a
 the next start, with what they depend on (Gracil's version, FFmpeg, the encoder and its settings),
 so hints for anything else are ignored. They still only decide what is measured first.
 
+*Update (2026-12-30), items 2 and 7:* a source with more color detail than 4:2:0 (4:2:2, 4:4:4, as
+screen recorders and some cameras write) is no longer decoded on the card. NVENC took those frames
+as they were and wrote HEVC's range extensions profile, which many phones, televisions and
+browsers can't play; decoded on the processor they are converted first, like any other video.
+
 **Context.** On that computer the graphics card compresses a video in a fraction of the time the
 processor needs to measure it: getting a video ready (ADR 0028, ADR 0030) is most of the wait. The
 window also went through the whole list after every change, which with tens of thousands of files

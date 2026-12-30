@@ -19,5 +19,6 @@ pub mod standard;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod toolchain;
+mod transparency;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

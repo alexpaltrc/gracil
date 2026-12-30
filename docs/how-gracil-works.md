@@ -167,7 +167,7 @@ left**).
   you add a lot more files, so it never creeps up a minute at a time.
 - It shows once at least three files are done and Gracil has watched the work for about half a
   minute, so it knows its pace. It isn't shown while you have paused, while Gracil rests because
-  the computer is warm or has just woken up, while it waits for a laptop to be plugged in, while
+  the computer has just woken up, while it waits for a laptop to be plugged in, while
   folders are still being looked through (more files may come), or once only a couple of minutes
   are left.
 - Gracil goes by how much there is to compress, not by how many files: a large video counts for
@@ -456,7 +456,12 @@ browsers), so you never have to wonder whether the result will open.
 
 These are the kinds the file picker and File Explorer's menu offer. A video of another kind that
 you drop onto the window is tried too: Gracil never turns a video away just because it is
-unusual.
+unusual. A still picture of a kind Gracil doesn't read (such as TGA, PSD or JPEG 2000) isn't made
+into a video: Gracil says there is no video in it.
+
+A video with a transparent background, made to be placed over another in an editing app, is left as
+it is: MP4 would turn that background solid. Gracil looks at the picture itself, so a video that
+could have been transparent but isn't is compressed like any other.
 
 A few things only some formats can hold don't fit in MP4, so they are left out and the video is
 kept:
@@ -504,9 +509,13 @@ makes them smaller, and you choose **Replace** or **Save copy**.
 - **Never heavier.** An image is only offered when the result is clearly smaller.
 - **What stays:** the date taken, the camera, the place, descriptions and captions, which way is
   up, and the colors.
-- **Not accepted:** moving images (for now), camera RAW files, JPEG XL, and photos stored in HDR.
-  They are left exactly as they are, and Gracil says what to do instead. They aren't offered in the file
-  picker or in File Explorer's menu.
+- **Photos with movement:** some phones record a few seconds of video with each photo, in the same
+  file. In a JPEG, Gracil makes the picture smaller and keeps that video as it is. A HEIC with
+  its video inside is left exactly as it is.
+- **Not accepted:** moving images (for now), TIFF files with several pages (a scanned
+  document, for example) or with colors made for a printing press, camera RAW files, JPEG XL, and photos stored in HDR. They are left
+  exactly as they are, and Gracil says what to do instead. Kinds of file that are never accepted
+  aren't offered in the file picker or in File Explorer's menu.
 - **How long:** a phone photo takes under a second, or a few seconds when it was already
   compressed; a large PNG a few seconds; a very large photo compressed again about ten seconds.
   Gracil only checks how a result looks when it could be kept, and while one photo is being made
@@ -548,21 +557,27 @@ Gracil never writes over your video while it works.
 - If the compressed file isn't smaller than the original, Gracil doesn't keep it. It shows
   **Size unchanged**, without **Save copy** or **Replace original**, since there is nothing to
   choose. When it is the only file, the words under it say why.
+- If much of a video can't be read (a download cut short, a drive that is failing), Gracil says it
+  couldn't be compressed and leaves it as it is, instead of offering a version with pieces
+  missing.
 - If you (or another program) change a file while Gracil compresses it, Gracil notices before
   putting anything in its place. It leaves your file as it is now, lets the compressed version go,
   and says so. Add the file again to compress the new version.
 - A file marked read-only is never replaced, and Gracil never takes the mark off. If you
   choose to replace it, Gracil leaves it as it is and says why, and you can still **Save copy**.
+- If the original is deleted or moved before you choose, there is nothing to replace, but you can
+  still **Save copy**: the compressed version is saved in the folder where the original was.
 - Before compressing, Gracil makes sure it can save files in the folder, by making an empty file
   there and removing it at once. If the folder doesn't take new files, Gracil says so straight
   away instead of after the whole compression.
-- If FFmpeg stops answering (a damaged file, a network drive that stalled), Gracil waits five
-  minutes (ten for a check of a video larger than 4K), then stops it and tries the next way of
+- If FFmpeg stops answering or advancing (a damaged file, a network drive that stalled), Gracil waits five
+  minutes (ten for a video larger than 4K), then stops it and tries the next way of
   compressing. Time paused, resting or asleep doesn't count.
 - Results on the same drive are put in place one at a time, in the order you chose them; a slow
   network drive never holds up saving onto another drive. Finished files you let go
   (with **×**, **Clear list**, or when **Undo** goes away) are deleted in the background, so the window
-  never waits on a slow drive.
+  never waits on a slow drive. If another program has one open, Gracil keeps trying for about a
+  minute, and again the next time it starts.
 - Very long names still work: when a name is near Windows' limit, Gracil shortens the end of the
   temporary, copy and backup names so they fit, never cutting a letter in two.
 
@@ -680,7 +695,8 @@ done, **Gracil · done · 28 MB in copies** (or **Gracil · done**), **Gracil ·
 **Gracil · click to see what happened**. Right-click the marble for its menu: **Open
 Gracil**; then **Start with Windows**; **File Explorer integration**, with **Show Gracil in Send
 to**, **Show Gracil in File Explorer's menu…** and **Show mini-window when compressing from File
-Explorer**; then **Exit**.
+Explorer**; then **Exit**. Its last line, in gray, is the version you have, for example
+**Gracil 1.2.1**.
 
 Click the marble and a small window, the mini-window, opens at once, right next to it, wherever
 your taskbar is. It
@@ -711,6 +727,9 @@ being looked through are kept for next time too. Choose **Keep working**, the hi
 the work finishes while you decide, the question goes away. Gracil quits within a few seconds, even
 if a file it was working on is on a slow network or cloud drive; only a file being put in its place
 is always finished first.
+
+If you open Gracil, or send it files from File Explorer, just as it is quitting, it opens again as
+soon as it has finished quitting and does what you asked.
 
 When Gracil quits, finished files you didn't choose for are deleted; their originals stay as
 they were, and they are on the list to carry on with.

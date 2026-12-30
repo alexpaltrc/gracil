@@ -42,6 +42,8 @@ pub(super) struct Windows {
     main_position: Option<(i32, i32)>,
     /// Counts the main window's moves, so only the last one keeps its position.
     moves: u64,
+    /// Counts the times a window was asked for.
+    openings: u64,
     /// Counts what happens to the mini-window, so only the last reason to close it does.
     mini_turn: u64,
     /// Files from File Explorer are held over the mini-window.
@@ -54,7 +56,9 @@ pub(super) struct Windows {
 enum Slot {
     #[default]
     Closed,
-    Opening,
+    /// Asked for, and not there yet: which opening it is, since one can be let go and another
+    /// asked for before the first window is made.
+    Opening(u64),
     Open {
         window: AnyWindowHandle,
         /// What Windows calls it.
@@ -66,9 +70,20 @@ impl Slot {
     fn is_closed(self) -> bool {
         matches!(self, Self::Closed)
     }
+
+    /// Whether the window `opening` asked for is still the one wanted here.
+    fn awaits(self, opening: u64) -> bool {
+        matches!(self, Self::Opening(wanted) if wanted == opening)
+    }
 }
 
 impl Windows {
+    /// The next window asked for: its number, and its place until it is there.
+    fn opening(&mut self) -> (u64, Slot) {
+        self.openings += 1;
+        (self.openings, Slot::Opening(self.openings))
+    }
+
     /// With the main window where it was left last time.
     pub(super) fn remembered() -> Self {
         let read = || {
@@ -154,13 +169,13 @@ impl Gracil {
         self.unseen_problem = None;
         match self.windows.main {
             Slot::Closed => self.open_main(cx),
-            Slot::Opening => {}
+            Slot::Opening(_) => {}
             Slot::Open { window, .. } => bring_forward(window, cx),
         }
     }
 
     fn open_main(&mut self, cx: &mut Context<Self>) {
-        self.windows.main = Slot::Opening;
+        (_, self.windows.main) = self.windows.opening();
         self.windows.main_was_shown = true;
         let position = self.windows.main_position;
         let gracil = cx.entity();
@@ -214,16 +229,25 @@ impl Gracil {
         }
         // Closing only hides Gracil; the work goes on in the tray (spec §54.1).
         self.remember_main_position();
-        self.windows.main = Slot::Closed;
-        self.act(cx, |this, _| this.confirming_exit = false);
+        self.main_closed(cx);
         true
+    }
+
+    /// The main window is no longer there.
+    pub(crate) fn main_closed(&mut self, cx: &mut Context<Self>) {
+        self.windows.main = Slot::Closed;
+        self.act(cx, |this, cx| {
+            this.confirming_exit = false;
+            // With no window left to fold the list away, a clear under way ends now.
+            this.list_folded(cx);
+        });
     }
 
     /// Whether the main window is on screen, rather than closed or minimized.
     pub(super) fn main_in_view(&self, cx: &mut Context<Self>) -> bool {
         match self.windows.main {
             Slot::Closed => false,
-            Slot::Opening => true,
+            Slot::Opening(_) => true,
             Slot::Open { window, .. } => window
                 .update(cx, |_, window, _| window.is_visible())
                 .unwrap_or(true),
@@ -239,7 +263,7 @@ impl Gracil {
             match this.read_with(cx, |this, _| this.windows.main).ok()? {
                 Slot::Open { window, .. } => return Some(window),
                 Slot::Closed => return None,
-                Slot::Opening => {
+                Slot::Opening(_) => {
                     cx.background_executor()
                         .timer(Duration::from_millis(20))
                         .await;
@@ -314,7 +338,8 @@ impl Gracil {
         if !self.windows.mini.is_closed() {
             return;
         }
-        self.windows.mini = Slot::Opening;
+        let opening;
+        (opening, self.windows.mini) = self.windows.opening();
         self.windows.mini_hovered = false;
         // The edge Windows keeps around a window of this kind is not part of the picture.
         let edge = size(px(2.), px(1.));
@@ -334,19 +359,23 @@ impl Gracil {
             ..WindowOptions::default()
         };
         let gracil = cx.entity();
-        let opening = cx.open_window(options, |window, cx| {
+        let made = cx.open_window(options, |window, cx| {
             window.set_window_title(gracil_windows::NAME);
             cx.new(|cx| MiniWindow::new(gracil, window, cx))
         });
         cx.spawn(async move |this, cx| {
-            let Some((window, handle)) = opened(opening, cx).await else {
-                let _ = this.update(cx, |this, _| this.windows.mini = Slot::Closed);
+            let Some((window, handle)) = opened(made, cx).await else {
+                let _ = this.update(cx, |this, _| {
+                    if this.windows.mini.awaits(opening) {
+                        this.windows.mini = Slot::Closed;
+                    }
+                });
                 return;
             };
-            // The window may have been let go while it was being made.
+            // The window may have been let go while it was being made, and another asked for since.
             let tray = this
                 .update(cx, |this, _| {
-                    let wanted = !this.windows.mini.is_closed();
+                    let wanted = this.windows.mini.awaits(opening);
                     if wanted {
                         this.windows.mini = Slot::Open {
                             window: window.into(),
@@ -592,5 +621,24 @@ impl Gracil {
             tip
         };
         (state, tip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_let_go_never_takes_the_place_of_the_next() {
+        let mut windows = Windows::default();
+        let first;
+        (first, windows.mini) = windows.opening();
+        assert!(windows.mini.awaits(first));
+        windows.mini = Slot::Closed;
+        assert!(!windows.mini.awaits(first));
+        let second;
+        (second, windows.mini) = windows.opening();
+        assert!(!windows.mini.awaits(first), "the first window comes late");
+        assert!(windows.mini.awaits(second));
     }
 }

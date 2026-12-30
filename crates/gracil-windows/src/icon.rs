@@ -12,8 +12,8 @@ use std::sync::{Mutex, MutexGuard};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON,
-    SM_CXSMICON, SendMessageW, WM_SETICON,
+    DestroyIcon, HICON, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsWindow, LR_DEFAULTCOLOR, LoadImageW,
+    SM_CXICON, SM_CXSMICON, SendMessageW, WM_SETICON,
 };
 
 /// The icons' numbers in gracil.rc: the dark tile, for light mode, and the light tile.
@@ -77,9 +77,30 @@ pub fn set_window_icon(window: u64) -> io::Result<()> {
         Some((_, previous)) => std::mem::replace(previous, icons)
             .into_iter()
             .for_each(release),
-        None => given.push((window, icons)),
+        None => {
+            // The icons of windows closed since are let go, or every time one opens would keep two
+            // more for as long as Gracil runs.
+            forget(&mut given, is_window).into_iter().for_each(release);
+            given.push((window, icons));
+        }
     }
     Ok(())
+}
+
+/// Takes the windows that are not `open` any more off the list, and says which icons they had.
+fn forget(given: &mut Vec<(u64, [usize; 2])>, open: impl Fn(u64) -> bool) -> Vec<usize> {
+    given
+        .extract_if(.., |(window, _)| !open(*window))
+        .flat_map(|(_, icons)| icons)
+        .collect()
+}
+
+fn is_window(window: u64) -> bool {
+    // SAFETY: IsWindow only reads, and takes any value.
+    #[allow(unsafe_code)]
+    unsafe {
+        IsWindow(window as usize as *mut core::ffi::c_void) != 0
+    }
 }
 
 fn load(metric: i32, dpi: u32) -> io::Result<HICON> {
@@ -133,5 +154,13 @@ mod tests {
     #[test]
     fn something_that_is_not_a_window_is_refused() {
         assert!(set_window_icon(0).is_err());
+    }
+
+    #[test]
+    fn a_closed_window_gives_its_icons_back() {
+        let mut given = vec![(1, [10, 11]), (2, [20, 21]), (3, [30, 31])];
+        assert_eq!(forget(&mut given, |window| window == 2), [10, 11, 30, 31]);
+        assert_eq!(given, [(2, [20, 21])]);
+        assert!(!is_window(0));
     }
 }

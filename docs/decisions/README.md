@@ -101,3 +101,6 @@ One file per decision, numbered. To change a decision, add a new record that sup
 | [0094](0094-clear-batch-states-and-paste.md) | Resume unfinished work directly, distinguish batch outcomes, and add files or folders from Explorer or the batch controls (look changed by 0096) |
 | [0095](0095-gpui.md) | GPUI instead of Iced: Direct3D 11 and DirectWrite, movement at the screen's own rate, Mica, screen readers, live text size, one pinned commit (supersedes 0003) |
 | [0096](0096-the-picture-gets-lighter.md) | The picture gets lighter: the picture of the file is the interface and its outline the progress; files wait on the left and rest on the right; the count opens the list (supersedes 0014, 0038, 0056 and 0076) |
+| [0097](0097-photos-with-movement.md) | Photos with movement keep the video their phone recorded with them; a HEIC with one inside is left as it is (adds to 0034) |
+| [0098](0098-transparent-videos.md) | Videos with a transparent background are left as they are; one that only could be transparent is compressed |
+| [0099](0099-version-in-the-tray-menu.md) | The version is the last line of the tray menu, and nowhere else in the app |

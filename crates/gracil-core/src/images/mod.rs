@@ -15,6 +15,8 @@ mod jpeg;
 mod png;
 mod score;
 mod ssimulacra2;
+mod tiff;
+mod xmp;
 
 use std::ffi::OsString;
 use std::fs;
@@ -24,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageReader};
 use tracing::{info, warn};
 
 use crate::compress::{Engine, Update, reserve_temp};
@@ -87,7 +89,7 @@ pub enum ImageError {
     /// Animated PNG or WebP (item 1).
     #[error("animated images are not compressed yet")]
     Animated,
-    /// GIF, camera RAW, JPEG XL (item 1).
+    /// GIF, camera RAW, JPEG XL, TIFF with several pages or printing colors (item 1).
     #[error("this kind of image is not compressed")]
     NotAccepted,
     /// Stored as true HDR, PQ or HLG (item 11).
@@ -134,9 +136,17 @@ enum Format {
     /// WebP, TIFF and BMP: read by the `image` crate.
     Other,
     WebP,
+    /// A sequence of pictures stored like a HEIC or an AVIF.
+    Moving,
     NotAccepted,
     Unknown,
 }
+
+/// The kinds a HEIC, HEIF or AVIF with a still picture says it is, itself or among those it is
+/// compatible with.
+const STILL_KINDS: [&[u8; 4]; 7] = [
+    b"mif1", b"mif2", b"heic", b"heix", b"heim", b"heis", b"avif",
+];
 
 impl Format {
     fn sniff(data: &[u8]) -> Self {
@@ -146,7 +156,7 @@ impl Format {
         } else if png::is_png(data) {
             Self::Png
         } else if at(4..8) == b"ftyp" {
-            Self::Heif
+            Self::sniff_heif(data)
         } else if at(0..4) == b"RIFF" && at(8..12) == b"WEBP" {
             Self::WebP
         } else if data.starts_with(b"II*\0")
@@ -159,6 +169,26 @@ impl Format {
             || data.starts_with(b"\0\0\0\x0cJXL ")
         {
             Self::NotAccepted
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// Tells a picture from a moving one, and from a video with a picture's name, by the kinds the
+    /// file says it is: its main one first, then those it is compatible with.
+    fn sniff_heif(data: &[u8]) -> Self {
+        let kind = |at: usize| data.get(at..at + 4).unwrap_or_default();
+        let len = data
+            .first_chunk::<4>()
+            .map_or(0, |len| u32::from_be_bytes(*len) as usize)
+            .min(data.len());
+        if matches!(kind(8), b"avis" | b"msf1" | b"hevc" | b"hevx") {
+            Self::Moving
+        } else if std::iter::once(8)
+            .chain((16..len).step_by(4))
+            .any(|at| STILL_KINDS.iter().any(|still| kind(at) == *still))
+        {
+            Self::Heif
         } else {
             Self::Unknown
         }
@@ -252,10 +282,18 @@ pub fn compress_prepared(
     let format = Format::sniff(&data);
     info!(?format, size = data.len(), "compressing image");
     let (bytes, target) = match format {
+        Format::Moving => return Err(ImageError::Animated),
         Format::NotAccepted => return Err(ImageError::NotAccepted),
+        // Its video would be lost: nothing Gracil writes holds one the way this one does.
+        Format::Heif if heif::has_movement(&data) => return Err(ImageError::NotAccepted),
         Format::Unknown => return Err(ImageError::Unreadable("unknown format".into())),
         Format::Jpeg => {
-            let carried = Carried::from_jpeg(&data);
+            // A photo with movement keeps its video as it is; only the picture is compressed, and
+            // judged by itself (ADR 0097).
+            let movement = jpeg::movement(&data);
+            let after = movement.map_or(0, <[u8]>::len);
+            let carried = Carried::from_jpeg(&data, movement.is_some());
+            job.limit = ((data.len() - after) as f64 * WORTH_IT) as u64;
             let expected = ImageReader::new(Cursor::new(&data))
                 .with_guessed_format()
                 .ok()
@@ -265,9 +303,15 @@ pub fn compress_prepared(
             // The tools read a copy on this computer: the original may be on a network or cloud
             // drive, where every read is slow, and each attempt reads it again.
             let input = job.scratch.copy_of(&data, source)?;
-            let bytes = job.make_jpeg(&input, &carried, expected, reference, &mut |f| {
+            let mut bytes = job.make_jpeg(&input, &carried, expected, reference, &mut |f| {
                 report(on_update, f);
             })?;
+            if let Some(movement) = movement {
+                bytes.extend_from_slice(movement);
+                if bytes.len() as u64 > limit {
+                    return Err(ImageError::AsSmallAsItGets);
+                }
+            }
             (bytes, Target::Jpeg)
         }
         Format::Png => {
@@ -297,6 +341,9 @@ pub fn compress_prepared(
                 if format == Format::WebP && is_animated_webp(&data) {
                     return Err(ImageError::Animated);
                 }
+                if tiff::has_pages(&data) {
+                    return Err(ImageError::NotAccepted);
+                }
                 decode_with_image(&data, true)?
             };
             report(on_update, 0.1);
@@ -306,6 +353,7 @@ pub fn compress_prepared(
                         .exif
                         .iter()
                         .map(|tiff| (*b"eXIf", tiff.clone()))
+                        .chain(decoded.xmp.iter().map(|xmp| png::description(xmp)))
                         .collect(),
                     icc: decoded.icc.clone(),
                 };
@@ -325,7 +373,11 @@ pub fn compress_prepared(
             } else {
                 let input = job.scratch.file("decoded.ppm")?;
                 fs::write(&input, ppm(&decoded.reference)?)?;
-                let carried = Carried::from_parts(decoded.exif.as_deref(), decoded.icc.as_deref());
+                let carried = Carried::from_parts(
+                    decoded.exif.as_deref(),
+                    decoded.xmp.as_deref(),
+                    decoded.icc.as_deref(),
+                );
                 let expected = (decoded.reference.width, decoded.reference.height);
                 let bytes = job.make_jpeg(
                     &input,
@@ -360,11 +412,15 @@ struct Decoded {
     /// EXIF data as a TIFF structure, its orientation already "upright" when the pixels were
     /// turned.
     exif: Option<Vec<u8>>,
+    /// The description (XMP), its orientation "upright" too in that case.
+    xmp: Option<Vec<u8>>,
     icc: Option<Vec<u8>>,
 }
 
 /// Decodes with the `image` crate. With `upright`, the picture is turned as its orientation says
 /// and the EXIF data then says "upright"; without, pixels stay as stored, as jpegli keeps them.
+/// A TIFF in printing colors (CMYK) is refused: the crate reads it without its profile, and the
+/// result would show other colors.
 fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> {
     let unreadable = |e: image::ImageError| ImageError::Unreadable(e.to_string());
     let mut decoder = ImageReader::new(Cursor::new(data))
@@ -372,12 +428,22 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         .map_err(|e| ImageError::Unreadable(e.to_string()))?
         .into_decoder()
         .map_err(unreadable)?;
+    if matches!(
+        decoder.original_color_type(),
+        ExtendedColorType::Cmyk8 | ExtendedColorType::Cmyk16
+    ) {
+        return Err(ImageError::NotAccepted);
+    }
     let icc = decoder.icc_profile().ok().flatten();
     let mut exif = decoder
         .exif_metadata()
         .ok()
         .flatten()
-        .map(|raw| exif::strip_prefix(&raw).to_vec());
+        .map(|raw| exif::strip_prefix(&raw).to_vec())
+        // A TIFF is itself the structure EXIF data is kept in.
+        .or_else(|| exif::rewritten(data, usize::MAX));
+    let mut xmp = decoder.xmp_metadata().ok().flatten();
+    xmp.take_if(|xmp| xmp::is_gain_map(xmp));
     let orientation = decoder.orientation().ok();
     // The decoded picture and its turned copy, then its RGBA copy and the pixels kept.
     let (width, height) = decoder.dimensions();
@@ -391,6 +457,9 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         if let Some(tiff) = exif.as_mut() {
             exif::set_upright(tiff);
         }
+        if let Some(xmp) = xmp.as_mut() {
+            xmp::set_upright(xmp);
+        }
     }
     let rgba = picture.into_rgba8();
     let (width, height) = rgba.dimensions();
@@ -401,8 +470,24 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
     Ok(Decoded {
         reference: Reference::new(pixels, width, height),
         exif,
+        xmp,
         icc,
     })
+}
+
+/// The Display P3 color profile, for a photo that names those colors without carrying it: a JPEG
+/// has no other way to tell them.
+fn display_p3() -> Option<Vec<u8>> {
+    let mut profile = moxcms::ColorProfile::new_display_p3();
+    // What the library adds is about other whites: it names the cinema's P3, and its white and
+    // adaptation aren't those a profile holds. The colors and curves say it all.
+    profile.cicp = None;
+    profile.media_white_point = Some(profile.white_point);
+    profile.chromatic_adaptation = None;
+    profile
+        .encode()
+        .inspect_err(|error| warn!(%error, "could not write the Display P3 profile"))
+        .ok()
 }
 
 fn is_animated_webp(data: &[u8]) -> bool {
@@ -440,7 +525,7 @@ impl Job<'_> {
     }
 
     /// Reads a HEIC, HEIF or AVIF picture through FFmpeg, which turns it upright, and its EXIF
-    /// data and color profile from the file itself.
+    /// data, description and color profile from the file itself.
     fn decode_with_ffmpeg(&mut self, source: &Path, data: &[u8]) -> Result<Decoded, ImageError> {
         let info = heif::read(data);
         if info.hdr {
@@ -474,11 +559,20 @@ impl Job<'_> {
             // opaque, and may become a JPEG.
             decoded.reference = Reference::new(pixels, width, height);
         }
-        decoded.icc = info.icc;
+        decoded.icc = info
+            .icc
+            .or_else(|| info.names_p3.then(display_p3).flatten());
         decoded.exif = info.exif.map(|mut tiff| {
             exif::set_upright(&mut tiff);
             tiff
         });
+        decoded.xmp = info
+            .xmp
+            .filter(|xmp| !xmp::is_gain_map(xmp))
+            .map(|mut xmp| {
+                xmp::set_upright(&mut xmp);
+                xmp
+            });
         Ok(decoded)
     }
 

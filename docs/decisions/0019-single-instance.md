@@ -17,8 +17,10 @@ must leave once its work is done (§53).
    clients only, Windows' default permissions (only the same user and administrators can write).
 3. Any later process finds the mutex taken and sends its command line through the pipe: each
    argument in UTF-16 followed by a NUL, so any file name survives. It waits up to ten seconds
-   for a Gracil that is still starting, allows it to take the foreground, and exits. If it can't
-   get through, it does the work itself rather than lose the request.
+   for a Gracil that is still starting, allows it to take the foreground, and exits. A Gracil that
+   is leaving stops serving the pipe first, and the later process takes the mutex, and its place,
+   as soon as it has ended; files that arrive at the last moment join the list of unfinished ones.
+   If it can't get through, it does the work itself rather than lose the request.
 4. The command line and the pipe carry the same thing, read by one parser:
    - `gracil.exe [videos]` shows the window and adds the videos; the user chooses afterwards;
    - `gracil.exe --replace videos` and `--save-copy videos` (what Explorer will send) compress in

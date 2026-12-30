@@ -60,8 +60,8 @@ pub struct Gracil {
     pub text: &'static Text,
     /// The main window shows the whole list.
     pub list_open: bool,
-    /// The whole list, of this many files, is to be cleared once it has folded away.
-    pub emptying: Option<usize>,
+    /// The whole list, these files, is to be cleared once it has folded away.
+    pub emptying: Option<Vec<JobId>>,
     /// The file the list is to bring into view next.
     pub reveal: Option<JobId>,
     /// What the last Clear took off the list, while Undo can still put it back.
@@ -98,6 +98,8 @@ pub struct Gracil {
     resident: bool,
     /// Automatic choices captured when files were added. An absent choice means ask.
     intents: HashMap<JobId, Choice>,
+    /// Windows is asking which files or folders to add.
+    picking: bool,
     /// How many lots of files and folders are still being looked through (ADR 0037): dropped,
     /// chosen, from File Explorer or left unfinished.
     pub gathering: usize,
@@ -155,6 +157,10 @@ pub struct Gracil {
     looks: HashMap<u64, (Vec<PathBuf>, Option<Choice>)>,
     /// How many looks were started, to number the next one.
     looks_started: u64,
+    /// The first look of the latest intake, which can take several (one for each choice), and
+    /// whether any of them found files.
+    intake_from: u64,
+    intake_found: bool,
     /// Stop was pressed in this round of work: the files it set aside mean the list isn't all
     /// done, so the finished view has no check mark (ADR 0066).
     stopped_in_round: bool,
@@ -209,6 +215,7 @@ impl Gracil {
             explorer_mini_window: text.explorer_mini_window.to_owned(),
             start_with_windows: text.start_with_windows.to_owned(),
             exit: text.exit.to_owned(),
+            version: named_version(gracil_windows::NAME, gracil_core::VERSION),
         };
         let tray = Tray::start(menu, &text.tray_tip(TrayState::Idle), outside::from_tray)
             .inspect_err(|error| warn!(%error, "no tray icon; closing the window will exit"))
@@ -269,6 +276,7 @@ impl Gracil {
             requested: false,
             resident: false,
             intents: HashMap::new(),
+            picking: false,
             gathering: 0,
             no_files_found: None,
             carrying: false,
@@ -295,6 +303,8 @@ impl Gracil {
             downloading: HashSet::new(),
             looks: HashMap::new(),
             looks_started: 0,
+            intake_from: 0,
+            intake_found: false,
             stopped_in_round: false,
             last_problem: None,
         }
@@ -339,7 +349,7 @@ impl Gracil {
         if self.exiting && self.settled() {
             self.leave();
         }
-        if self.background_work_done() {
+        if self.background_work_done() && !outside::request_waiting() {
             info!("background work done; leaving");
             self.leave();
         }
@@ -396,7 +406,13 @@ impl Gracil {
 
     fn on_news(&mut self, news: Outside, cx: &mut Context<Self>) {
         match news {
-            Outside::Request(request) => self.on_request(request, cx),
+            // Asked for too late to be done now: kept for next time, on leaving.
+            Outside::Request if self.exiting => {}
+            Outside::Request => {
+                if let Some(request) = outside::take_request() {
+                    self.on_request(request, cx);
+                }
+            }
             Outside::Breath(breath) => {
                 self.breath = breath;
                 self.hold();
@@ -471,5 +487,30 @@ impl Gracil {
         if let Err(error) = self.settings.save() {
             warn!(%error, "could not save the settings");
         }
+    }
+}
+
+/// A Gracil's name and its version as people read it: 1.2 for 1.2.0 (ADR 0099).
+fn named_version(name: &str, version: &str) -> String {
+    let short = version
+        .strip_suffix(".0")
+        .filter(|short| short.contains('.'))
+        .unwrap_or(version);
+    format!("{name} {short}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_version;
+
+    #[test]
+    fn the_version_reads_as_in_the_changelog() {
+        assert_eq!(named_version("Gracil", "1.2.0"), "Gracil 1.2");
+        assert_eq!(named_version("Gracil", "1.2.1"), "Gracil 1.2.1");
+        assert_eq!(named_version("Gracil", "2.0.0"), "Gracil 2.0");
+        assert_eq!(
+            named_version("Gracil Dev", "1.3.0-dev"),
+            "Gracil Dev 1.3.0-dev"
+        );
     }
 }

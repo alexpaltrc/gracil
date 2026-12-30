@@ -9,6 +9,12 @@ so a line that isn't valid text can't stop the reading and leave the tool blocke
 never waits for a tool to end while holding what pausing and stopping need. A sample or attempt
 stopped for silence across a sleep is tried once more, like one that failed.
 
+*Update (2026-12-30), item 2:* FFmpeg goes on reporting its progress twice a second while its source
+or the graphics card has stopped answering, so the reports kept a stuck compression alive forever.
+Now a report counts as a sign of life only when something in it moved: the frames, the time
+reached or the size written. Compressing a video above 4K has the longer patience too, as its
+first frame can take long on a slow computer.
+
 *Update (2026-10-14), item 5:* only hidden entries are left out (system ones among them), not
 those marked system or read-only alone: Windows marks a folder so when it is given its own icon
 or look, as Pictures and Videos are, and such a folder is the person's.

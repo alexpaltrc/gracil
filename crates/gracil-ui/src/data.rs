@@ -3,7 +3,7 @@
 //! never leave the computer.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::work::Choice;
@@ -14,14 +14,19 @@ pub fn file(name: &str) -> Option<PathBuf> {
 }
 
 /// Writes `text` to `path` whole or not at all: to a file beside it first, which then takes its
-/// place, so Gracil closing halfway never leaves half a file.
+/// place, so neither Gracil closing halfway nor a power cut leaves half a file.
 pub fn write_whole(path: &Path, text: &str) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
     let mut fresh = path.as_os_str().to_owned();
     fresh.push(".new");
-    fs::write(&fresh, text)?;
+    let mut file = fs::File::create(&fresh)?;
+    file.write_all(text.as_bytes())?;
+    // On the disk before it takes the other's place: Windows may keep the new name and lose what
+    // the file held.
+    file.sync_all()?;
+    drop(file);
     fs::rename(&fresh, path)
 }
 

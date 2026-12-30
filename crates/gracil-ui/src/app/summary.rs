@@ -97,7 +97,8 @@ pub struct Summary {
 #[derive(Debug, Default)]
 pub struct Outcomes {
     map: HashMap<JobId, Outcome>,
-    /// The files in the order they were done, with some that have left the list since.
+    /// The files in the order they were done, with some that have left the list since. One that
+    /// came back, or was compressed again, is here more than once.
     order: Vec<JobId>,
     touched: Vec<JobId>,
 }
@@ -600,23 +601,34 @@ impl Gracil {
             total: weighed.total as f64,
             done: weighed.done as f64,
         });
+        let mut compressing = [false; 2];
         // The files being compressed count partway.
         for &id in &summary.compressing {
             if let Some(job) = self.queue.get(id) {
                 let fraction = job.fraction.unwrap_or(0.0).clamp(0.0, 1.0);
+                compressing[slot(job.kind)] = true;
                 work[slot(job.kind)].done += fraction * self.weights.get(id) as f64;
             }
         }
         let reading = estimate::Reading {
             round: summary.round_from,
             work,
+            compressing,
             files_done: summary.round_done,
-            working: !self.held
-                && self.breath.battery == pace::Battery::Fine
-                && !self.running.is_empty(),
+            working: self.is_working(),
             gathering: self.gathering > 0,
         };
         self.estimate.follow(now, &reading);
+    }
+
+    /// Whether work is going on, as the time left counts it: the short rests that go with working
+    /// warm are part of it, or the time left would come and go with each one.
+    fn is_working(&self) -> bool {
+        let resting = self.breath.resting && !self.breath.short;
+        !self.paused
+            && !resting
+            && self.breath.battery == pace::Battery::Fine
+            && !self.running.is_empty()
     }
 
     /// About how long this round of work has left, when that is known well enough to show
@@ -744,7 +756,10 @@ impl Gracil {
     pub fn recent(&self, most: usize, except: Option<JobId>) -> Vec<JobId> {
         let done = || {
             let done = self.outcomes.order.iter().rev().copied();
-            done.filter(move |&id| Some(id) != except && self.outcomes.map.contains_key(&id))
+            let mut seen = HashSet::new();
+            done.filter(move |&id| {
+                Some(id) != except && self.outcomes.map.contains_key(&id) && seen.insert(id)
+            })
         };
         let smaller: Vec<JobId> = done()
             .take(64)
@@ -847,6 +862,28 @@ mod tests {
             original,
             compressed,
         }
+    }
+
+    #[test]
+    fn the_short_rests_of_working_warm_count_as_work() {
+        let mut gracil = Gracil::new(
+            crate::text::Text::get(crate::text::Language::English),
+            crate::settings::Settings::default(),
+        );
+        gracil.queue.add([PathBuf::from("a.mp4")]);
+        let id = gracil.queue.jobs()[0].id;
+        gracil.runs_for_test(id, true);
+        let mut rest = |resting, short, paused| {
+            gracil.breath.resting = resting;
+            gracil.breath.short = short;
+            gracil.paused = paused;
+            gracil.hold();
+            gracil.is_working()
+        };
+        assert!(rest(false, false, false));
+        assert!(rest(true, true, false), "a short rest, warm");
+        assert!(!rest(true, false, false), "asleep, or the battery very low");
+        assert!(!rest(true, true, true), "paused");
     }
 
     #[test]

@@ -79,8 +79,10 @@ the 8-bit tier) before the encoder; AMF with `-hwaccel d3d11va -hwaccel_output_f
 frames taken as they are (`scale_d3d11` couldn't create its output picture with the bundled build
 on the NVIDIA test computer, even for `nv12`). Neither was tried on Intel or AMD hardware. Without
 a card encoder it is x265 with all streams, then x265 essential. A failed attempt moves on to the
-next one only if it decoded on the card or got nowhere. A failure partway through a software decode means
-the source is damaged at that point, and the next attempt would stop there too.
+next one if it decoded on the card or got nowhere. A card encoder that fails partway through a
+software decode (its driver was reset, another program took its memory) leaves the video to x265.
+x265 failing there, or a result that isn't the whole video, means the source is damaged at that
+point, and another attempt would stop there too. A full drive ends the attempts at once.
 
 The output is accepted when FFprobe reads it, it holds HEVC video, and its length matches the
 source within 1% or one second.
@@ -152,8 +154,11 @@ real encode), and only the reference is copied out:
 
 No `scale_cuda` conversion is used. Measured on 8-bit, 10-bit, 60 fps and 4K clips, the encoded
 frames and the scores are bit-identical to decoding into ordinary frames, and the samples take
-about a fifth less processor. Other sources (4:4:4, 12-bit, 10-bit with an 8-bit tier) are decoded
-with `-hwaccel cuda` alone, so both branches get ordinary frames. Either way, if GPU decoding
+about a fifth less processor. Other 4:2:0 sources (12-bit,
+10-bit with an 8-bit tier) are decoded with `-hwaccel cuda` alone, so both branches get ordinary
+frames. Sources with more color detail (4:2:2, 4:4:4) are never decoded on the card, in the samples
+or in the real encode (`plan::attempts_for`): NVENC would write them as they come, a kind of HEVC
+many devices can't play. Either way, if GPU decoding
 fails, the sample is retried on the CPU.
 
 **Samples together (ADR 0065).** A level's samples run up to four at once, on scoped threads, each

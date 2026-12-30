@@ -9,13 +9,13 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::leftovers;
-use crate::naming::save_as_new_candidate;
+use crate::naming::{save_as_new_candidate, with_extension};
 use tracing::warn;
 
 /// Moves the validated `temp` file next to `source` as `Gracil-<name>.<extension>`, never
 /// overwriting anything. Returns the final path.
 pub fn save_as_new(temp: &Path, source: &Path, extension: &OsStr) -> io::Result<PathBuf> {
-    let named_like = source.with_extension(extension);
+    let named_like = with_extension(source, extension);
     for attempt in 1..=u32::MAX {
         let candidate = save_as_new_candidate(&named_like, attempt);
         if candidate.try_exists()? {
@@ -24,7 +24,9 @@ pub fn save_as_new(temp: &Path, source: &Path, extension: &OsStr) -> io::Result<
         // A hard link fails if the name was taken in the meantime, so nothing is ever replaced.
         match fs::hard_link(temp, &candidate) {
             Ok(()) => {
-                fs::remove_file(temp)?;
+                // The copy is in place; a second name still held by another program must not make
+                // it look unsaved, or trying again would save it twice.
+                tidy(temp);
                 return Ok(candidate);
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -64,7 +66,7 @@ pub fn replace_original(
     extension: &OsStr,
     swap: Swap,
 ) -> io::Result<PathBuf> {
-    let target = source.with_extension(extension);
+    let target = with_extension(source, extension);
     let times = replaced_times(&fs::metadata(source)?);
 
     if target == source {
@@ -98,10 +100,14 @@ pub fn replace_original(
     };
     if let Err(error) = fs::remove_file(source) {
         // The original stays; undo so the result is still waiting to be placed.
-        if linked {
-            fs::remove_file(&target)?;
+        // What is reported is why the original couldn't go, even if undoing fails too.
+        let undone = if linked {
+            fs::remove_file(&target)
         } else {
-            fs::rename(&target, temp)?;
+            fs::rename(&target, temp)
+        };
+        if let Err(error) = undone {
+            warn!(%error, "could not undo a replacement");
         }
         return Err(error);
     }
@@ -160,7 +166,7 @@ const RETRY_DELAYS: [Duration; 9] = [
 /// open the file that just appeared (antivirus, search indexing, File Explorer's thumbnails), so
 /// the first try may fail; it is tried again in the background, and whatever is still left then
 /// is settled the next time Gracil starts (`leftovers::sweep`).
-fn tidy(leftover: &Path) {
+pub fn tidy(leftover: &Path) {
     if remove(leftover) {
         return;
     }
@@ -306,19 +312,44 @@ mod tests {
     #[cfg(windows)]
     static HELD: Mutex<Option<File>> = Mutex::new(None);
 
-    /// Swaps, then opens the parked original without letting anyone delete it, as an antivirus or
-    /// File Explorer may do with a file that just appeared.
+    /// Opens `path` without letting anyone delete it, as an antivirus or File Explorer may do with
+    /// a file that just appeared.
     #[cfg(windows)]
-    fn swap_then_scanned(original: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
+    fn hold_open(path: &Path) -> io::Result<File> {
         use std::os::windows::fs::OpenOptionsExt;
         const FILE_SHARE_READ: u32 = 1;
-        rename_swap(original, replacement, backup)?;
-        let held = File::options()
+        File::options()
             .read(true)
             .share_mode(FILE_SHARE_READ)
-            .open(backup)?;
-        *HELD.lock().unwrap() = Some(held);
+            .open(path)
+    }
+
+    /// Swaps, then holds the parked original open.
+    #[cfg(windows)]
+    fn swap_then_scanned(original: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
+        rename_swap(original, replacement, backup)?;
+        *HELD.lock().unwrap() = Some(hold_open(backup)?);
         Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_saved_while_another_program_reads_it_is_saved_once() {
+        let dir = fresh_dir("copy-in-use");
+        let source = dir.join("Clip.mp4");
+        let temp = dir.join("Clip.mp4.gracil-1.part");
+        fs::write(&source, b"original").unwrap();
+        fs::write(&temp, b"compressed").unwrap();
+
+        let held = hold_open(&temp).unwrap();
+        let placed = save_as_new(&temp, &source, &output_extension(&source));
+        drop(held);
+        finish_tidying(Duration::from_secs(5));
+        let entries = fs::read_dir(&dir).unwrap().count();
+        fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(placed.unwrap(), dir.join("Gracil-Clip.mp4"));
+        assert_eq!(entries, 2, "only the original and its copy remain");
     }
 
     #[cfg(windows)]

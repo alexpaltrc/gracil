@@ -15,6 +15,7 @@ use std::mem::ManuallyDrop;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::FromRawHandle;
 use std::ptr;
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -99,13 +100,61 @@ pub fn is_running() -> bool {
     true
 }
 
+/// The pipe being served by this process, until [`stop_serving`].
+static SERVING: Mutex<Option<Serving>> = Mutex::new(None);
+
+/// A pipe served on a thread of its own.
+struct Serving {
+    name: String,
+    thread: thread::JoinHandle<()>,
+}
+
+/// What tells the serving thread to end. No request is one odd byte: they are all whole UTF-16.
+const STOP: &[u8] = &[1];
+
+/// How long [`stop_serving`] waits for a request that is just being read.
+const STOP_WAIT: Duration = Duration::from_millis(500);
+
+impl Serving {
+    /// Ends the pipe once the requests already sent have been taken in.
+    fn stop(self) {
+        let deadline = Instant::now() + STOP_WAIT;
+        let mut told = false;
+        while !self.thread.is_finished() && Instant::now() < deadline {
+            if !told && let Ok(mut pipe) = OpenOptions::new().write(true).open(&self.name) {
+                told = pipe.write_all(STOP).is_ok();
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
 /// Serves the pipe on a thread of its own, calling `on_request` with each request's arguments.
 /// Fails if the pipe can't be created, for example because something else already holds its name.
 pub fn serve(on_request: impl Fn(Vec<OsString>) + Send + 'static) -> io::Result<()> {
-    serve_on(&pipe_name()?, on_request)
+    let serving = serve_on(&pipe_name()?, on_request)?;
+    *SERVING.lock().unwrap_or_else(PoisonError::into_inner) = Some(serving);
+    Ok(())
 }
 
-fn serve_on(name: &str, on_request: impl Fn(Vec<OsString>) + Send + 'static) -> io::Result<()> {
+/// Takes no more requests, because this Gracil is leaving: whoever comes next waits for it to end
+/// and does the work itself (see [`forward`]). Those already sent have been handed over when this
+/// returns.
+pub fn stop_serving() {
+    let serving = SERVING
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(serving) = serving {
+        serving.stop();
+    }
+}
+
+fn serve_on(
+    name: &str,
+    on_request: impl Fn(Vec<OsString>) + Send + 'static,
+) -> io::Result<Serving> {
+    let kept_name = name.to_owned();
     let name = wide(name);
     // SAFETY: the name is a NUL-terminated UTF-16 buffer that outlives the call; no security
     // attributes, so Windows' defaults apply. The result is checked before use.
@@ -125,14 +174,14 @@ fn serve_on(name: &str, on_request: impl Fn(Vec<OsString>) + Send + 'static) -> 
     if pipe == INVALID_HANDLE_VALUE {
         return Err(io::Error::last_os_error());
     }
-    // The handle lives as long as the process, owned by this thread.
+    // The handle is owned by this thread, until it is told to stop.
     let pipe = pipe as usize;
-    thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("gracil-requests".into())
         .spawn(move || {
             let pipe = pipe as *mut core::ffi::c_void;
             loop {
-                // SAFETY: the pipe handle stays open for the life of the process; no overlapped
+                // SAFETY: the pipe handle stays open while the loop runs; no overlapped
                 // I/O, so the call waits for a client.
                 #[allow(unsafe_code)]
                 let connected = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) } != 0
@@ -147,6 +196,14 @@ fn serve_on(name: &str, on_request: impl Fn(Vec<OsString>) + Send + 'static) -> 
                     let mut bytes = Vec::new();
                     // A client that goes away early just sends less.
                     let _ = (&mut *file).take(MAX_REQUEST).read_to_end(&mut bytes);
+                    if bytes == STOP {
+                        // SAFETY: the handle is valid, closed once, here, and not used again.
+                        #[allow(unsafe_code)]
+                        unsafe {
+                            CloseHandle(pipe)
+                        };
+                        return;
+                    }
                     // No arguments is a plain launch, from Start or the taskbar: it still asks
                     // for the window.
                     on_request(decode(&bytes));
@@ -158,16 +215,32 @@ fn serve_on(name: &str, on_request: impl Fn(Vec<OsString>) + Send + 'static) -> 
                 };
             }
         })?;
-    Ok(())
+    Ok(Serving {
+        name: kept_name,
+        thread,
+    })
+}
+
+/// What became of a request meant for the running Gracil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forwarded {
+    /// The running Gracil has it.
+    Sent,
+    /// The running Gracil ended: this process is the one now, as if [`claim`] had said so.
+    Claimed,
 }
 
 /// Sends `arguments` to the running Gracil. Waits for it while it is still starting, up to a few
-/// seconds; an error means it could not be reached.
-pub fn forward(arguments: &[OsString]) -> io::Result<()> {
-    forward_to(&pipe_name()?, arguments)
+/// seconds, and takes its place if it ends meanwhile; an error means it could not be reached.
+pub fn forward(arguments: &[OsString]) -> io::Result<Forwarded> {
+    forward_to(&pipe_name()?, arguments, claim)
 }
 
-fn forward_to(name: &str, arguments: &[OsString]) -> io::Result<()> {
+fn forward_to(
+    name: &str,
+    arguments: &[OsString],
+    claim: impl Fn() -> io::Result<bool>,
+) -> io::Result<Forwarded> {
     let message = encode(arguments);
     // Lets the running Gracil bring its window to the front when the request asks for it.
     // SAFETY: plain call; failing only means the window may not come forward.
@@ -178,7 +251,7 @@ fn forward_to(name: &str, arguments: &[OsString]) -> io::Result<()> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         match OpenOptions::new().write(true).open(name) {
-            Ok(mut pipe) => return pipe.write_all(&message),
+            Ok(mut pipe) => return pipe.write_all(&message).map(|()| Forwarded::Sent),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) if error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
                 let wide_name = wide(name);
@@ -188,8 +261,9 @@ fn forward_to(name: &str, arguments: &[OsString]) -> io::Result<()> {
                     WaitNamedPipeW(wide_name.as_ptr(), 1_000)
                 };
             }
-            // Not there yet: the running Gracil is still starting. Tried again soon, so the
-            // request reaches it as soon as it listens (ADR 0066).
+            Err(_) if claim()? => return Ok(Forwarded::Claimed),
+            // Not there yet: the running Gracil is still starting, or about to end. Tried again
+            // soon, so the request reaches it as soon as it listens (ADR 0066).
             Err(_) => thread::sleep(Duration::from_millis(20)),
         }
     }
@@ -257,13 +331,22 @@ mod tests {
         // A name of its own, so a Gracil running on this computer is not disturbed.
         let name = format!(r"\\.\pipe\Gracil.Test.{}", std::process::id());
         let (sent, received) = mpsc::channel();
-        serve_on(&name, move |arguments| sent.send(arguments).unwrap()).unwrap();
+        let serving = serve_on(&name, move |arguments| sent.send(arguments).unwrap()).unwrap();
 
         let first = [OsString::from(r"C:\Vídeos\uno.mov")];
         let second = [OsString::from("--save-copy"), OsString::from(r"D:\dos.mkv")];
-        forward_to(&name, &first).unwrap();
-        forward_to(&name, &second).unwrap();
-        forward_to(&name, &[]).unwrap();
+        assert_eq!(
+            forward_to(&name, &first, || Ok(false)).unwrap(),
+            Forwarded::Sent
+        );
+        assert_eq!(
+            forward_to(&name, &second, || Ok(false)).unwrap(),
+            Forwarded::Sent
+        );
+        assert_eq!(
+            forward_to(&name, &[], || Ok(false)).unwrap(),
+            Forwarded::Sent
+        );
 
         let wait = Duration::from_secs(5);
         assert_eq!(received.recv_timeout(wait).unwrap(), first);
@@ -272,6 +355,22 @@ mod tests {
         assert!(received.recv_timeout(wait).unwrap().is_empty());
         // Only one server may hold the name.
         assert!(serve_on(&name, |_| {}).is_err());
+
+        // One that is leaving still hands over what was sent, and takes no more: whoever comes
+        // next takes its place as soon as it has ended.
+        forward_to(&name, &second, || Ok(false)).unwrap();
+        serving.stop();
+        assert_eq!(received.try_recv().unwrap(), second);
+        let asked = std::cell::Cell::new(0);
+        let ended = || {
+            asked.set(asked.get() + 1);
+            Ok(asked.get() == 3)
+        };
+        assert_eq!(
+            forward_to(&name, &first, ended).unwrap(),
+            Forwarded::Claimed
+        );
+        assert!(received.try_recv().is_err());
     }
 
     #[test]
