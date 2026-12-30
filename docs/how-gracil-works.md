@@ -548,6 +548,9 @@ Gracil never writes over your video while it works.
 - If the compressed file isn't smaller than the original, Gracil doesn't keep it. It shows
   **Size unchanged**, without **Save copy** or **Replace original**, since there is nothing to
   choose. When it is the only file, the words under it say why.
+- If much of a video can't be read (a download cut short, a drive that is failing), Gracil says it
+  couldn't be compressed and leaves it as it is, instead of offering a version with pieces
+  missing.
 - If you (or another program) change a file while Gracil compresses it, Gracil notices before
   putting anything in its place. It leaves your file as it is now, lets the compressed version go,
   and says so. Add the file again to compress the new version.

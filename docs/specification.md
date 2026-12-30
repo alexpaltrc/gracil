@@ -527,6 +527,10 @@ out-of-space conditions, replacement errors, invalid output and interrupted fina
 
 The source must remain recoverable if final replacement fails. This is a hard requirement.
 
+FFmpeg also exits successfully after skipping what it can't read, and the result lasts as long as
+the original, so it is told to fail when more than a tenth of a stream is unreadable
+(`-max_error_rate`).
+
 *Update (ADR 0064):* the original's size and last-changed time are noted when Gracil starts on it
 and checked again before it is replaced; if either changed, the result is deleted and the
 original left as it is. A read-only original is never replaced and its read-only mark is never

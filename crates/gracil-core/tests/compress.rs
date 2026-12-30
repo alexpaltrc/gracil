@@ -258,3 +258,24 @@ fn ffprobe_entries(engine: &Engine, path: &Path) -> String {
         .unwrap();
     String::from_utf8_lossy(&output.stdout).replace("TAG:", "")
 }
+
+#[test]
+fn a_video_with_much_of_its_picture_damaged_is_left_alone() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let source = dir.0.join("damaged.mp4");
+    make(&engine, &source, &["-c:v", "libx264", "-c:a", "aac"]);
+    // A stretch of the file that never arrived, as in a download or copy cut short.
+    let mut bytes = std::fs::read(&source).unwrap();
+    let (from, to) = (bytes.len() / 4, bytes.len() * 3 / 4);
+    bytes[from..to].fill(0);
+    std::fs::write(&source, &bytes).unwrap();
+
+    let result = compress(&engine, &source, &JobControl::default(), &mut |_| {});
+    assert!(
+        matches!(result, Err(CompressError::Failed(_))),
+        "{result:?}"
+    );
+    assert!(leftovers(&dir.0).is_empty(), "{:?}", leftovers(&dir.0));
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+}

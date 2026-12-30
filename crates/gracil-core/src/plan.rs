@@ -191,6 +191,7 @@ impl EncodePlan {
 
         push(&["-hide_banner", "-nostdin", "-v", "error", "-nostats"]);
         push(&["-progress", "pipe:1", "-y"]);
+        push(&["-max_error_rate", MAX_ERROR_RATE]);
         // Keep the pixels as recorded and carry the rotation over as metadata (spec §41). It also
         // keeps a rotation filter from running on GPU frames, which it cannot do.
         push(&["-noautorotate"]);
@@ -355,6 +356,12 @@ pub(crate) fn video_codec_args(
         .flat_map(|(name, value)| [format!("-{name}:{out}").into(), value.into()])
         .collect()
 }
+
+/// How much of a stream may be unreadable before FFmpeg gives up on the file. With its own limit,
+/// two thirds, a file with half its picture missing (a download cut short, a failing drive) still
+/// ends as a success that lasts as long as the original. A few damaged seconds do pass: they look
+/// the same in the original.
+const MAX_ERROR_RATE: &str = "0.1";
 
 const TEXT_SUBTITLES: [&str; 6] = ["mov_text", "subrip", "srt", "ass", "ssa", "webvtt"];
 
