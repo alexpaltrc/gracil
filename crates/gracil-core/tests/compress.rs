@@ -431,6 +431,48 @@ fn described_tiff() -> Vec<u8> {
     file
 }
 
+/// A picture for a printing press (CMYK), plain and easy to make smaller.
+fn printing_tiff() -> Vec<u8> {
+    const SIDE: u32 = 64;
+    let pixels = [200, 40, 0, 30].repeat((SIDE * SIDE) as usize);
+    let mut file = b"II*\0".to_vec();
+    let bits = 8 + pixels.len() as u32;
+    file.extend((bits + 8).to_le_bytes());
+    file.extend(&pixels);
+    file.extend([8, 0, 8, 0, 8, 0, 8, 0]);
+    let entries: [(u16, u16, u32, u32); 9] = [
+        (256, 4, 1, SIDE),
+        (257, 4, 1, SIDE),
+        (258, 3, 4, bits),
+        (259, 3, 1, 1),
+        (262, 3, 1, 5),
+        (273, 4, 1, 8),
+        (277, 3, 1, 4),
+        (278, 4, 1, SIDE),
+        (279, 4, 1, pixels.len() as u32),
+    ];
+    file.extend((entries.len() as u16).to_le_bytes());
+    for (tag, kind, count, value) in entries {
+        file.extend(tag.to_le_bytes());
+        file.extend(kind.to_le_bytes());
+        file.extend(count.to_le_bytes());
+        file.extend(value.to_le_bytes());
+    }
+    file.extend([0; 4]);
+    file
+}
+
+#[test]
+fn a_picture_with_printing_colors_is_left_as_it_is() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let source = dir.0.join("poster.tif");
+    fs::write(&source, printing_tiff()).unwrap();
+    let result = images::compress(&engine, &source, &JobControl::default(), &mut |_| {});
+    assert!(matches!(result, Err(ImageError::NotAccepted)), "{result:?}");
+    assert!(leftovers(&dir.0).is_empty());
+}
+
 #[test]
 fn a_picture_of_another_format_keeps_its_description_and_when_it_was_taken() {
     let Some(engine) = engine() else { return };

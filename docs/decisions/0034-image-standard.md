@@ -29,14 +29,15 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
 1. **Formats.** A PNG stays a PNG. Every other image becomes a JPEG and keeps its name. An image
    with transparency that is not a PNG becomes a PNG. Not accepted: animated images (GIF,
    animated PNG, animated WebP, animated AVIF; a future plan), TIFF files with several pages
-   (only the first would be kept), camera RAW, JPEG XL. Those are left exactly as they are, with the quiet "!" and the reason.
+   (only the first would be kept), TIFF files in printing colors (CMYK; they are read without
+   their color profile, so the colors would change), camera RAW, JPEG XL. Those are left exactly as they are, with the quiet "!" and the reason.
 
    | Opened | Saved as |
    |---|---|
    | JPEG (`.jpg`, `.jpeg`, `.jpe`, `.jfif`) | JPEG, same name |
    | PNG (`.png`) | PNG, same name |
    | HEIC, HEIF, AVIF, WebP, TIFF, BMP | `.jpg`, or `.png` with transparency |
-   | GIF, animated PNG, WebP or AVIF, TIFF with several pages, JPEG XL, camera RAW | not compressed: the quiet "!" |
+   | GIF, animated PNG, WebP or AVIF, TIFF with several pages or in CMYK, JPEG XL, camera RAW | not compressed: the quiet "!" |
 
    An image is known by its extension; what it holds is then read from its first bytes, so a HEIC
    photo named `.jpg` is still read as HEIC. A picture stored as true HDR also gets the

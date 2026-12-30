@@ -980,7 +980,7 @@ What Gracil reads, and what it writes (videos: §77.2):
 | JPEG (`.jpg`, `.jpeg`, `.jpe`, `.jfif`) | JPEG, same name |
 | PNG (`.png`) | PNG, same name |
 | HEIC, HEIF, AVIF, WebP, TIFF (`.tif`, `.tiff`), BMP | JPEG (`.jpg`), or PNG with transparency |
-| GIF, animated PNG, WebP or AVIF, TIFF with several pages, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed; the file says why |
+| GIF, animated PNG, WebP or AVIF, TIFF with several pages or in CMYK, JPEG XL, camera RAW, true HDR (PQ, HLG) | not compressed; the file says why |
 
 Every JPEG is encoded by jpegli; libjpeg-turbo, built into jpegli, only reads JPEG. Images are
 read inside Gracil and by a hidden FFmpeg; no window ever opens.
@@ -1021,7 +1021,8 @@ The decisions (ADR 0034 unless named):
    - **Animated images** (GIF, animated PNG, animated WebP, animated AVIF or HEIF) are not
      supported: they are neither photo nor video, and are left exactly as they are.
    - **TIFF files with several pages** are not accepted: a JPEG holds one picture, and the other
-     pages would be lost.
+     pages would be lost. Nor are TIFF files in **printing colors** (CMYK): their colors would
+     change.
    - **Camera RAW** files are not accepted: they are a photographer's negative, and turning one
      into a JPEG is developing it, not compressing it.
    - **JPEG XL** files are not accepted either: the format never became common, and whoever made

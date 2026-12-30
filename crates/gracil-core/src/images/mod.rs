@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use image::{DynamicImage, ImageDecoder, ImageReader};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageReader};
 use tracing::{info, warn};
 
 use crate::compress::{Engine, Update, reserve_temp};
@@ -89,7 +89,7 @@ pub enum ImageError {
     /// Animated PNG or WebP (item 1).
     #[error("animated images are not compressed yet")]
     Animated,
-    /// GIF, camera RAW, JPEG XL (item 1).
+    /// GIF, camera RAW, JPEG XL, TIFF with several pages or printing colors (item 1).
     #[error("this kind of image is not compressed")]
     NotAccepted,
     /// Stored as true HDR, PQ or HLG (item 11).
@@ -419,6 +419,8 @@ struct Decoded {
 
 /// Decodes with the `image` crate. With `upright`, the picture is turned as its orientation says
 /// and the EXIF data then says "upright"; without, pixels stay as stored, as jpegli keeps them.
+/// A TIFF in printing colors (CMYK) is refused: the crate reads it without its profile, and the
+/// result would show other colors.
 fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> {
     let unreadable = |e: image::ImageError| ImageError::Unreadable(e.to_string());
     let mut decoder = ImageReader::new(Cursor::new(data))
@@ -426,6 +428,12 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         .map_err(|e| ImageError::Unreadable(e.to_string()))?
         .into_decoder()
         .map_err(unreadable)?;
+    if matches!(
+        decoder.original_color_type(),
+        ExtendedColorType::Cmyk8 | ExtendedColorType::Cmyk16
+    ) {
+        return Err(ImageError::NotAccepted);
+    }
     let icc = decoder.icc_profile().ok().flatten();
     let mut exif = decoder
         .exif_metadata()
