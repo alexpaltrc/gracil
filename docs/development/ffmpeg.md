@@ -79,8 +79,10 @@ the 8-bit tier) before the encoder; AMF with `-hwaccel d3d11va -hwaccel_output_f
 frames taken as they are (`scale_d3d11` couldn't create its output picture with the bundled build
 on the NVIDIA test computer, even for `nv12`). Neither was tried on Intel or AMD hardware. Without
 a card encoder it is x265 with all streams, then x265 essential. A failed attempt moves on to the
-next one only if it decoded on the card or got nowhere. A failure partway through a software decode means
-the source is damaged at that point, and the next attempt would stop there too.
+next one if it decoded on the card or got nowhere. A card encoder that fails partway through a
+software decode (its driver was reset, another program took its memory) leaves the video to x265.
+x265 failing there, or a result that isn't the whole video, means the source is damaged at that
+point, and another attempt would stop there too. A full drive ends the attempts at once.
 
 The output is accepted when FFprobe reads it, it holds HEVC video, and its length matches the
 source within 1% or one second.

@@ -89,6 +89,35 @@ pub fn attempts(capabilities: Capabilities) -> Vec<Attempt> {
     }
 }
 
+/// How an attempt failed, which says whether another one is worth its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// Before anything was encoded, or the tool stopped answering.
+    Nowhere,
+    /// With part of the video already encoded.
+    Partway,
+    /// The tool said it ended well, but the result isn't the whole video.
+    Incomplete,
+}
+
+/// Which of `attempts` comes after the one at `at` failed, if any is worth trying.
+pub fn after_failure(attempts: &[Attempt], at: usize, failure: Failure) -> Option<usize> {
+    let failed = attempts.get(at)?;
+    let next = match failure {
+        _ if failed.hw_decode => at + 1,
+        Failure::Nowhere => at + 1,
+        // The card gave up in the middle (its driver was reset, another program took its
+        // memory): the processor does it instead. Another try on the card would likely end the
+        // same way after just as long.
+        Failure::Partway if failed.encoder != VideoEncoder::X265 => attempts
+            .iter()
+            .position(|attempt| attempt.encoder == VideoEncoder::X265)?,
+        // The source itself is damaged there: any other attempt would stop at the same place.
+        Failure::Partway | Failure::Incomplete => return None,
+    };
+    (next < attempts.len()).then_some(next)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamAction {
     /// With the frame rate it leaves with; `None` keeps the source's.
@@ -451,6 +480,36 @@ mod tests {
             capabilities(HardwareLevel::Full),
             standard::fallback_level(attempt.encoder),
         )
+    }
+
+    #[test]
+    fn a_card_that_gives_up_midway_leaves_the_video_to_the_processor() {
+        use Failure::*;
+        for encoder in [
+            VideoEncoder::Nvenc,
+            VideoEncoder::Qsv,
+            VideoEncoder::Amf,
+            VideoEncoder::X265,
+        ] {
+            let attempts = attempts(Capabilities {
+                encoder,
+                ..capabilities(HardwareLevel::Full)
+            });
+            let last = attempts.len() - 1;
+            for (at, attempt) in attempts.iter().enumerate() {
+                let next = |failure| after_failure(&attempts, at, failure);
+                let one_more = (at < last).then_some(at + 1);
+                assert_eq!(next(Nowhere), one_more, "{attempt:?}");
+                let on_card = attempt.encoder != VideoEncoder::X265;
+                let (partway, incomplete) = match (attempt.hw_decode, on_card) {
+                    (true, _) => (one_more, one_more),
+                    (false, true) => (Some(last), None),
+                    (false, false) => (None, None),
+                };
+                assert_eq!(next(Partway), partway, "{attempt:?}");
+                assert_eq!(next(Incomplete), incomplete, "{attempt:?}");
+            }
+        }
     }
 
     fn actions(plan: &EncodePlan) -> Vec<(u32, StreamAction)> {
