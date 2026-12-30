@@ -534,9 +534,10 @@ the original, so it is told to fail when more than a tenth of a stream is unread
 *Update (ADR 0064):* the original's size and last-changed time are noted when Gracil starts on it
 and checked again before it is replaced; if either changed, the result is deleted and the
 original left as it is. A read-only original is never replaced and its read-only mark is never
-cleared; the result stays for Save copy. Results are put in place one at a time, in the order
-chosen. A tool that says nothing for five minutes (ten for the quality measure above 4K) is
-stopped and the next way of compressing tried.
+cleared; the result stays for Save copy. If the original is no longer there, it
+can't be replaced, but Save copy still saves the result where the original was. Results are put in
+place one at a time, in the order chosen. A tool that says nothing for five minutes (ten for the
+quality measure above 4K) is stopped and the next way of compressing tried.
 
 # 40. Compress and save a copy
 

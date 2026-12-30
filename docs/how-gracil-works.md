@@ -561,6 +561,8 @@ Gracil never writes over your video while it works.
   and says so. Add the file again to compress the new version.
 - A file marked read-only is never replaced, and Gracil never takes the mark off. If you
   choose to replace it, Gracil leaves it as it is and says why, and you can still **Save copy**.
+- If the original is deleted or moved before you choose, there is nothing to replace, but you can
+  still **Save copy**: the compressed version is saved in the folder where the original was.
 - Before compressing, Gracil makes sure it can save files in the folder, by making an empty file
   there and removing it at once. If the folder doesn't take new files, Gracil says so straight
   away instead of after the whole compression.

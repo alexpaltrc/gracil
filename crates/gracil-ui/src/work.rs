@@ -885,11 +885,13 @@ fn place_now(
     original: Snapshot,
     choice: Choice,
 ) -> Result<PathBuf, Failure> {
-    if !source.exists() {
+    let gone = !source.exists();
+    if gone && choice == Choice::Replace {
         warn!("the file is no longer there");
         return Err(Failure::Gone);
     }
-    if !original.unchanged(source) {
+    // Without its original, the result may be all that is left of it: a copy can still be saved.
+    if !gone && !original.unchanged(source) {
         warn!("the file changed after it was compressed");
         discard(temp);
         give_back(source, original);
@@ -1109,6 +1111,24 @@ mod tests {
             placer_for(drive(r"E:\a.mp4")),
             placer_for(drive(r"F:\a.mp4"))
         ));
+    }
+
+    #[test]
+    fn a_copy_is_saved_even_without_its_original() {
+        let dir = gracil_core::testing::fresh_dir("gone");
+        let (source, temp) = (dir.join("a.mp4"), dir.join("a.mp4.gracil-1.part"));
+        fs::write(&source, "original").unwrap();
+        fs::write(&temp, "small").unwrap();
+        let original = Snapshot::of(&source).unwrap();
+        fs::remove_file(&source).unwrap();
+        let place = |choice| place_now(&temp, &source, &"mp4".into(), original, choice);
+
+        assert_eq!(place(Choice::Replace), Err(Failure::Gone));
+        assert!(temp.exists());
+        let copy = place(Choice::SaveCopy);
+        assert_eq!(copy, Ok(dir.join("Gracil-a.mp4")));
+        assert_eq!(fs::read(copy.unwrap()).unwrap(), b"small");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
