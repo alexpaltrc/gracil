@@ -18,7 +18,7 @@ use gracil_core::encode::JobControl;
 use gracil_core::images::{self, ImageError, PreparedImage};
 use gracil_core::leftovers;
 use gracil_core::media::{self, Kind};
-use gracil_core::output::{replace_original, save_as_new};
+use gracil_core::output::{self, replace_original, save_as_new};
 use gracil_core::plan::output_extension;
 use gracil_core::toolchain;
 use tracing::{error, info, warn};
@@ -948,11 +948,10 @@ fn placing_failure(error: &io::Error, source: &Path) -> Failure {
     }
 }
 
-/// Deletes a result the user did not keep, here and now. The original is never involved.
+/// Deletes a result the user did not keep, here and now, or shortly after if another program has it
+/// open. The original is never involved.
 pub fn discard(temp: &Path) {
-    if let Err(error) = fs::remove_file(temp) {
-        warn!(%error, ?temp, "could not remove an unused result");
-    }
+    output::tidy(temp);
 }
 
 /// Deletes a result nobody chose for away from the window, which a slow drive would otherwise
@@ -1110,6 +1109,26 @@ mod tests {
             placer_for(drive(r"E:\a.mp4")),
             placer_for(drive(r"F:\a.mp4"))
         ));
+    }
+
+    #[test]
+    fn a_result_another_program_has_open_goes_once_it_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        let dir = gracil_core::testing::fresh_dir("discard");
+        let temp = dir.join("a.mp4.gracil-1.part");
+        fs::write(&temp, "small").unwrap();
+        let held = fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&temp)
+            .unwrap();
+        discard(&temp);
+        assert!(temp.exists());
+        drop(held);
+        output::finish_tidying(Duration::from_secs(5));
+        assert!(!temp.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

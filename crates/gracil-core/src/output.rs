@@ -166,7 +166,7 @@ const RETRY_DELAYS: [Duration; 9] = [
 /// open the file that just appeared (antivirus, search indexing, File Explorer's thumbnails), so
 /// the first try may fail; it is tried again in the background, and whatever is still left then
 /// is settled the next time Gracil starts (`leftovers::sweep`).
-fn tidy(leftover: &Path) {
+pub fn tidy(leftover: &Path) {
     if remove(leftover) {
         return;
     }

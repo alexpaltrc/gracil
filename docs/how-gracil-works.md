@@ -570,7 +570,8 @@ Gracil never writes over your video while it works.
 - Results on the same drive are put in place one at a time, in the order you chose them; a slow
   network drive never holds up saving onto another drive. Finished files you let go
   (with **×**, **Clear list**, or when **Undo** goes away) are deleted in the background, so the window
-  never waits on a slow drive.
+  never waits on a slow drive. If another program has one open, Gracil keeps trying for about a
+  minute, and again the next time it starts.
 - Very long names still work: when a name is near Windows' limit, Gracil shortens the end of the
   temporary, copy and backup names so they fit, never cutting a letter in two.
 
