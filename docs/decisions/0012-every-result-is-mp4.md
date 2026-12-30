@@ -15,6 +15,7 @@ Windows, iPhone, Mac, Android, TVs and in browsers.
    stays `.MP4`), so replacing it is still an in-place swap. `.m4v` becomes `.mp4`.
 3. What MP4 cannot hold is left out, as with every other detail Gracil cannot carry over
    (spec §41, §44): bitmap subtitles (Blu-ray, DVD), fonts and other attachments, and data tracks.
+   When one of them lasts longer than the rest, the result is not expected to last as long as it.
    Styled subtitles (ASS/SSA) become plain text subtitles. Audio MP4 cannot hold (for example
    uncompressed PCM from a camera, or DTS) becomes AAC.
 4. iPhone details (`com.apple.*`) are still written, as MP4 `mdta` metadata.

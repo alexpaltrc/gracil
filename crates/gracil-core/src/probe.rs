@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::encode::{self, EncodeOutcome, JobControl};
+use crate::plan;
 use crate::toolchain::Toolchain;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -70,6 +71,7 @@ impl Rate {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MediaInfo {
+    /// How long the file lasts, without what a result never keeps (see [`kept_duration`]).
     pub duration: Option<Duration>,
     pub streams: Vec<Stream>,
     /// Container-level metadata keys (values are not needed and not kept).
@@ -153,6 +155,7 @@ struct RawOutput {
 struct RawFormat {
     #[serde(default)]
     format_name: String,
+    start_time: Option<String>,
     duration: Option<String>,
     #[serde(default)]
     tags: BTreeMap<String, String>,
@@ -174,13 +177,61 @@ struct RawStream {
     width: Option<u32>,
     height: Option<u32>,
     pix_fmt: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
     #[serde(default)]
     disposition: BTreeMap<String, u8>,
+    #[serde(default)]
+    tags: BTreeMap<String, String>,
+}
+
+impl RawStream {
+    /// The second it ends at, when the file tells. Never earlier than it really does: Matroska
+    /// files count its length from its own start or from the file's, depending on what wrote them.
+    fn end(&self) -> Option<f64> {
+        let lasts = seconds(self.duration.as_deref()).or_else(|| {
+            let (_, tag) = self
+                .tags
+                .iter()
+                .find(|(key, _)| *key == "DURATION" || key.starts_with("DURATION-"))?;
+            clock_seconds(tag)
+        })?;
+        Some(seconds(self.start_time.as_deref()).unwrap_or(0.0) + lasts)
+    }
+}
+
+fn seconds(text: Option<&str>) -> Option<f64> {
+    text?.parse::<f64>().ok().filter(|s| s.is_finite())
+}
+
+/// Reads `00:01:30.500000000`, as Matroska files write lengths.
+fn clock_seconds(text: &str) -> Option<f64> {
+    let mut parts = text.trim().splitn(3, ':').map(|part| seconds(Some(part)));
+    Some(parts.next()?? * 3600.0 + parts.next()?? * 60.0 + parts.next()??)
+}
+
+/// How long the file lasts in seconds, up to the end of the last stream a result can keep: picture
+/// subtitles or data that go on after the picture and the sound would make every whole result
+/// look cut short. The file's own length when any of those streams doesn't tell its own.
+fn kept_duration(format: &RawFormat, streams: &[Stream], ends: &[Option<f64>]) -> Option<f64> {
+    let whole = seconds(format.duration.as_deref()).filter(|&d| d > 0.0)?;
+    let start = seconds(format.start_time.as_deref()).unwrap_or(0.0);
+    let last = streams
+        .iter()
+        .zip(ends)
+        .filter(|(stream, _)| !stream.attached_pic && plan::can_keep(stream))
+        .map(|(_, end)| *end)
+        .try_fold(0.0, |last: f64, end| end.map(|end| last.max(end - start)));
+    Some(
+        last.filter(|&last| last > 0.0)
+            .map_or(whole, |last| last.min(whole)),
+    )
 }
 
 fn parse(json: &[u8]) -> Result<MediaInfo, ProbeError> {
     let raw: RawOutput = serde_json::from_slice(json)?;
-    let streams = raw
+    let ends: Vec<_> = raw.streams.iter().map(RawStream::end).collect();
+    let streams: Vec<_> = raw
         .streams
         .into_iter()
         .map(|s| Stream {
@@ -203,12 +254,8 @@ fn parse(json: &[u8]) -> Result<MediaInfo, ProbeError> {
             undecodable: false,
         })
         .collect();
-    let duration = raw
-        .format
-        .duration
-        .and_then(|d| d.parse::<f64>().ok())
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .map(Duration::from_secs_f64);
+    let duration = kept_duration(&raw.format, &streams, &ends)
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
     Ok(MediaInfo {
         duration,
         streams,
@@ -272,6 +319,37 @@ mod tests {
         ] {
             assert_eq!(parse(json).unwrap().duration, None);
         }
+    }
+
+    /// The length of a file that says it lasts 60 seconds and starts at `start`, holding `streams`.
+    fn lasts(start: &str, streams: &str) -> f64 {
+        let json = format!(
+            r#"{{"streams": [{streams}], "format": {{"start_time": "{start}", "duration": "60.0"}}}}"#
+        );
+        parse(json.as_bytes())
+            .unwrap()
+            .duration
+            .unwrap()
+            .as_secs_f64()
+    }
+
+    #[test]
+    fn what_a_result_never_keeps_doesnt_make_the_video_longer() {
+        let video = r#"{"index": 0, "codec_type": "video", "codec_name": "h264", "start_time": "1.0", "duration": "5.0"}"#;
+        let late_audio = r#"{"index": 1, "codec_type": "audio", "codec_name": "aac", "start_time": "11.0", "duration": "4.0"}"#;
+        let silent_audio = r#"{"index": 1, "codec_type": "audio", "codec_name": "aac"}"#;
+        let tagged_audio = r#"{"index": 1, "codec_type": "audio", "codec_name": "aac", "tags": {"DURATION-eng": "00:00:30.500000000"}}"#;
+        let pictures = r#"{"index": 2, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle", "duration": "60.0"}"#;
+        let text =
+            r#"{"index": 2, "codec_type": "subtitle", "codec_name": "subrip", "duration": "60.0"}"#;
+        let with = |streams: &[&str]| lasts("1.0", &streams.join(","));
+        assert_eq!(with(&[video, pictures]), 5.0);
+        assert_eq!(with(&[video, late_audio, pictures]), 14.0);
+        assert_eq!(with(&[video, tagged_audio, pictures]), 29.5);
+        // What is kept counts, and so does what doesn't tell how long it is.
+        assert_eq!(with(&[video, text]), 59.0);
+        assert_eq!(with(&[video, silent_audio, pictures]), 60.0);
+        assert_eq!(with(&[pictures]), 60.0);
     }
 
     #[test]

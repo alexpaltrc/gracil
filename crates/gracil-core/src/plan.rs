@@ -410,6 +410,11 @@ const MAX_ERROR_RATE: &str = "0.1";
 
 const TEXT_SUBTITLES: [&str; 6] = ["mov_text", "subrip", "srt", "ass", "ssa", "webvtt"];
 
+/// Whether a result can hold `stream`, as it is or converted.
+pub(crate) fn can_keep(stream: &Stream) -> bool {
+    stream_action(stream, Preservation::Full).is_some()
+}
+
 /// What to do with one source stream, or `None` to leave it out.
 fn stream_action(stream: &Stream, preservation: Preservation) -> Option<StreamAction> {
     let codec = stream.codec.as_str();

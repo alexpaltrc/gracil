@@ -529,7 +529,8 @@ The source must remain recoverable if final replacement fails. This is a hard re
 
 FFmpeg also exits successfully after skipping what it can't read, and the result lasts as long as
 the original, so it is told to fail when more than a tenth of a stream is unreadable
-(`-max_error_rate`).
+(`-max_error_rate`). The length compared is that of what a result can keep: picture subtitles or
+data that go on after the picture and the sound are left out of it.
 
 *Update (ADR 0064):* the original's size and last-changed time are noted when Gracil starts on it
 and checked again before it is replaced; if either changed, the result is deleted and the

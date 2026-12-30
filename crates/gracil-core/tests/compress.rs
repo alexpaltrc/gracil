@@ -204,6 +204,45 @@ fn matroska_becomes_mp4_keeping_subtitles() {
     assert!(ffprobe_entries(&engine, &result.temp).contains("format_name=mov,mp4"));
 }
 
+/// Picture subtitles (PGS) that say nothing, at each of these seconds.
+fn picture_subtitles(seconds: &[u32]) -> Vec<u8> {
+    let mut file = Vec::new();
+    for second in seconds {
+        let parts: [(u8, &[u8]); 3] = [
+            (0x16, &[1, 0x40, 0, 0xf0, 0x10, 0, 1, 0x80, 0, 0, 0]),
+            (0x17, &[1, 0, 0, 0, 0, 1, 0x40, 0, 0xf0]),
+            (0x80, &[]),
+        ];
+        for (kind, contents) in parts {
+            file.extend(b"PG");
+            file.extend((second * 90_000).to_be_bytes());
+            file.extend([0; 4]);
+            file.push(kind);
+            file.extend((contents.len() as u16).to_be_bytes());
+            file.extend(contents);
+        }
+    }
+    file
+}
+
+#[test]
+fn subtitles_left_out_that_last_longer_than_the_video_dont_stop_it() {
+    let Some(engine) = engine() else { return };
+    let dir = TempDir::new();
+    let subtitles = dir.0.join("subs.sup");
+    fs::write(&subtitles, picture_subtitles(&[0, 60])).unwrap();
+    let source = dir.0.join("movie.mkv");
+    let options = "-map 0 -map 1 -map 2 -c:v libx264 -c:a aac -c:s copy";
+    let mut args = vec!["-i", subtitles.to_str().unwrap()];
+    args.extend(options.split(' '));
+    make(&engine, &source, &args);
+
+    let result = compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+    let output = probe::probe(&engine.toolchain, &result.temp).unwrap();
+    assert!(output.streams.iter().any(|s| s.codec == "hevc"));
+    assert!(output.duration.unwrap().as_secs() < 5);
+}
+
 #[test]
 fn cancelling_leaves_nothing_behind() {
     let Some(engine) = engine() else { return };
