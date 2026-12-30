@@ -66,18 +66,19 @@ impl Settings {
     }
 
     fn read(path: &Path) -> Self {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
-            Err(_) => String::new(),
+        let Ok(bytes) = fs::read(path) else {
+            return Self::default();
         };
+        let text = String::from_utf8_lossy(&bytes);
         // Older settings files used to open the mini-window and ask how to save by default.
         let mut settings = Self {
             explorer_mini_window: true,
             always: None,
             ..Self::default()
         };
+        let mut any_known = false;
         for line in text.lines() {
+            let mut known = true;
             match line
                 .split_once('=')
                 .map(|(name, value)| (name.trim(), value.trim()))
@@ -93,10 +94,12 @@ impl Settings {
                 Some((EXPLORER_MENU, "off")) => settings.explorer_menu = false,
                 Some((START_WITH_WINDOWS, "on")) => settings.start_with_windows = true,
                 Some((START_WITH_WINDOWS, "off")) => settings.start_with_windows = false,
-                _ => {}
+                _ => known = false,
             }
+            any_known |= known;
         }
-        settings
+        // A file with nothing Gracil wrote (emptied by a power cut, say) isn't an older one.
+        if any_known { settings } else { Self::default() }
     }
 
     /// Writes the settings whole or not at all, so closing halfway never loses them.
@@ -172,6 +175,19 @@ mod tests {
         let settings = Settings::read(&path);
         assert!(!settings.explorer_mini_window);
         assert_eq!(settings.always, None);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_settings_file_keeps_the_defaults_and_what_can_be_read() {
+        let dir = fresh_dir("damaged");
+        let path = dir.join(FILE);
+        for damaged in [&b""[..], &[0; 64], b"\xff\xfe garbage"] {
+            fs::write(&path, damaged).unwrap();
+            assert_eq!(Settings::read(&path), Settings::default());
+        }
+        fs::write(&path, b"\xff\nstart_with_windows=off\n").unwrap();
+        assert!(!Settings::read(&path).start_with_windows);
         fs::remove_dir_all(dir).unwrap();
     }
 
