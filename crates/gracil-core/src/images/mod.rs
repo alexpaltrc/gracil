@@ -475,6 +475,21 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
     })
 }
 
+/// The Display P3 color profile, for a photo that names those colors without carrying it: a JPEG
+/// has no other way to tell them.
+fn display_p3() -> Option<Vec<u8>> {
+    let mut profile = moxcms::ColorProfile::new_display_p3();
+    // What the library adds is about other whites: it names the cinema's P3, and its white and
+    // adaptation aren't those a profile holds. The colors and curves say it all.
+    profile.cicp = None;
+    profile.media_white_point = Some(profile.white_point);
+    profile.chromatic_adaptation = None;
+    profile
+        .encode()
+        .inspect_err(|error| warn!(%error, "could not write the Display P3 profile"))
+        .ok()
+}
+
 fn is_animated_webp(data: &[u8]) -> bool {
     image::codecs::webp::WebPDecoder::new(Cursor::new(data)).is_ok_and(|d| d.has_animation())
 }
@@ -544,7 +559,9 @@ impl Job<'_> {
             // opaque, and may become a JPEG.
             decoded.reference = Reference::new(pixels, width, height);
         }
-        decoded.icc = info.icc;
+        decoded.icc = info
+            .icc
+            .or_else(|| info.names_p3.then(display_p3).flatten());
         decoded.exif = info.exif.map(|mut tiff| {
             exif::set_upright(&mut tiff);
             tiff

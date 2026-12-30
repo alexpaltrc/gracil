@@ -15,6 +15,8 @@ pub struct HeifInfo {
     pub xmp: Option<Vec<u8>>,
     /// The ICC color profile of the primary picture.
     pub icc: Option<Vec<u8>>,
+    /// The primary picture says by number, without a profile, that its colors are Display P3.
+    pub names_p3: bool,
     /// The primary picture is stored as PQ or HLG (true HDR).
     pub hdr: bool,
     /// The primary picture's transparency (alpha), kept as a picture of its own.
@@ -112,6 +114,7 @@ pub fn read(data: &[u8]) -> HeifInfo {
                 b"prof" | b"rICC" => info.icc = Some(property.body[4..].to_vec()),
                 b"nclx" => {
                     let transfer = be16(property.body, 6);
+                    info.names_p3 |= be16(property.body, 4) == Some(12);
                     info.hdr |= matches!(transfer, Some(16 | 18));
                 }
                 _ => {}

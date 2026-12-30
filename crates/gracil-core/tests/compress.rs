@@ -431,6 +431,33 @@ fn described_tiff() -> Vec<u8> {
     file
 }
 
+#[test]
+fn a_photo_that_only_names_its_wide_colors_keeps_them() {
+    let Some(engine) = engine() else { return };
+    if engine.jpegli.is_none() {
+        eprintln!("skipped: jpegli isn't built (scripts/build-jpegli.ps1)");
+        return;
+    }
+    let dir = TempDir::new();
+    let holds_p3 = |primaries: &str| {
+        let source = dir.0.join(format!("{primaries}.avif"));
+        let colors = format!(
+            "noise=alls=40:allf=t,format=yuv420p,setparams=color_primaries={primaries}:color_trc=iec61966-2-1:colorspace=smpte170m:range=pc"
+        );
+        let options = "-frames:v 1 -an -c:v libaom-av1 -still-picture 1 -cpu-used 8 -crf 1";
+        let mut args = vec!["-vf", &colors];
+        args.extend(options.split(' '));
+        make(&engine, &source, &args);
+        let result =
+            images::compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+        let made = fs::read(&result.temp).unwrap();
+        let name: Vec<u8> = "Display P3".bytes().flat_map(|b| [0, b]).collect();
+        made.windows(name.len()).any(|bytes| bytes == name)
+    };
+    assert!(holds_p3("smpte432"), "Display P3");
+    assert!(!holds_p3("bt709"), "ordinary colors");
+}
+
 /// A picture for a printing press (CMYK), plain and easy to make smaller.
 fn printing_tiff() -> Vec<u8> {
     const SIDE: u32 = 64;

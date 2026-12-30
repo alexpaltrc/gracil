@@ -110,7 +110,8 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
     EXIF data over the 64 KB a JPEG segment holds loses its thumbnail and its largest values
     (usually the camera's private notes) and keeps the rest; an XMP packet over that is left out.
     The orientation must survive: jpegli keeps a photo's pixels as stored, so without it a photo taken upright would
-    show sideways. A Display P3 photo stays Display P3 through its profile.
+    show sideways. A Display P3 photo stays Display P3 through its profile. A HEIC or AVIF that only
+    names those colors by their number (`nclx`), without a profile, gets one in the result.
 
 11. **HDR.** A photo with an HDR gain map (recent iPhones and Android phones) becomes its normal
     picture: the result looks as the photo does on most screens, without the extra brightness on
