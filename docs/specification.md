@@ -843,7 +843,8 @@ It has its own name, icons with an amber "Dev" band, data and place in Windows (
 
 Settings stay intentionally small. In the tray menu, **File Explorer integration** groups **Show mini-window when compressing from
 File Explorer** (off for new installations), **Show Gracil in Send to** (ADR 0050, ADR 0058), on by default, and **Show Gracil in File Explorer's menu…** (ADR 0058),
-off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. Do not add GPU/CPU/codec
+off until the user turns it on and Windows' permission is given. **Start with Windows** has its own menu item. The menu's last line
+is the version, in gray and not clickable, and the only place in the app that shows it (ADR 0099). Do not add GPU/CPU/codec
 selection, bitrate, FFmpeg arguments, thread count or advanced encoder configuration.
 
 In the main window, requested by the product owner: **New files**, a control showing the current default, opening to **Replace · Ask ·

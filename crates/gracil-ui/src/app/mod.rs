@@ -215,6 +215,7 @@ impl Gracil {
             explorer_mini_window: text.explorer_mini_window.to_owned(),
             start_with_windows: text.start_with_windows.to_owned(),
             exit: text.exit.to_owned(),
+            version: named_version(gracil_windows::NAME, gracil_core::VERSION),
         };
         let tray = Tray::start(menu, &text.tray_tip(TrayState::Idle), outside::from_tray)
             .inspect_err(|error| warn!(%error, "no tray icon; closing the window will exit"))
@@ -486,5 +487,30 @@ impl Gracil {
         if let Err(error) = self.settings.save() {
             warn!(%error, "could not save the settings");
         }
+    }
+}
+
+/// A Gracil's name and its version as people read it: 1.2 for 1.2.0 (ADR 0099).
+fn named_version(name: &str, version: &str) -> String {
+    let short = version
+        .strip_suffix(".0")
+        .filter(|short| short.contains('.'))
+        .unwrap_or(version);
+    format!("{name} {short}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_version;
+
+    #[test]
+    fn the_version_reads_as_in_the_changelog() {
+        assert_eq!(named_version("Gracil", "1.2.0"), "Gracil 1.2");
+        assert_eq!(named_version("Gracil", "1.2.1"), "Gracil 1.2.1");
+        assert_eq!(named_version("Gracil", "2.0.0"), "Gracil 2.0");
+        assert_eq!(
+            named_version("Gracil Dev", "1.3.0-dev"),
+            "Gracil Dev 1.3.0-dev"
+        );
     }
 }

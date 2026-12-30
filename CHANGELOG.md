@@ -2,6 +2,38 @@
 
 What's new in each version of Gracil.
 
+## 1.2.1 (2026-12-30)
+
+### Improved
+
+- A photo made into a JPEG or PNG keeps its description, keywords and stars, and one that comes from
+  a TIFF also keeps its date, camera and place.
+- A JPEG photo with movement keeps the short video your phone recorded with it. A HEIC with one inside
+  is left as it is.
+- Photos in HEIC or AVIF with vivid colors no longer look duller once compressed.
+- Screen recordings and camera videos with extra color detail now play on any device after being
+  compressed with an NVIDIA card.
+- If the graphics card stops halfway through a video, Gracil finishes it on the processor.
+- The time left stays steady between videos, and stays in view when the computer is warm.
+- Right-click Gracil next to the clock to see which version you have: it is the last line of the menu.
+
+### Fixed
+
+- Files that would have lost something are now left as they are, and Gracil says why: videos with a
+  transparent background, videos with much of their content damaged, TIFF files with several pages or
+  with colors for printing, animated AVIF and HEIF images, and pictures of kinds Gracil can't read.
+- If you delete or move the original before choosing, **Save copy** still saves the smaller file.
+- A copy no longer shows as not saved, or gets saved twice, because another program had it open.
+- A video that stops advancing no longer holds up the rest of the list.
+- Your settings and the list of unfinished files survive a power cut.
+- Files sent from File Explorer just as Gracil is closing are no longer lost.
+- Movies whose subtitles go on after the picture ends can now be compressed.
+- A video named like **Meeting 12.05** keeps its whole name.
+- Clicking Gracil quickly next to the clock no longer leaves a small window that can't be closed.
+- Gracil's icon next to the clock no longer goes missing when Windows is slow to start.
+- Clearing the list never takes files you added afterwards.
+- Dragging all the results out works even if some are no longer there.
+
 ## 1.2 (2026-12-24)
 
 ### New

@@ -695,7 +695,8 @@ done, **Gracil · done · 28 MB in copies** (or **Gracil · done**), **Gracil ·
 **Gracil · click to see what happened**. Right-click the marble for its menu: **Open
 Gracil**; then **Start with Windows**; **File Explorer integration**, with **Show Gracil in Send
 to**, **Show Gracil in File Explorer's menu…** and **Show mini-window when compressing from File
-Explorer**; then **Exit**.
+Explorer**; then **Exit**. Its last line, in gray, is the version you have, for example
+**Gracil 1.2.1**.
 
 Click the marble and a small window, the mini-window, opens at once, right next to it, wherever
 your taskbar is. It

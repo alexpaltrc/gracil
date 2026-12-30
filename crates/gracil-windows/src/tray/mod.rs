@@ -25,7 +25,7 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, DispatchMessageW, GetMessageW, HICON, KillTimer, MF_CHECKED, MF_POPUP,
+    DestroyMenu, DispatchMessageW, GetMessageW, HICON, KillTimer, MF_CHECKED, MF_GRAYED, MF_POPUP,
     MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassExW, RegisterWindowMessageW,
     SM_CXSMICON, SPI_SETCLIENTAREAANIMATION, SPI_SETHIGHCONTRAST, SetForegroundWindow,
     SetMenuDefaultItem, SetTimer, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
@@ -87,6 +87,8 @@ pub struct TrayMenu {
     pub start_with_windows: String,
     /// Taking Gracil out of Windows before its folder is deleted.
     pub exit: String,
+    /// Which Gracil this is and its version, at the end, where nothing can be picked.
+    pub version: String,
 }
 
 /// The icon, once it is running. There is one per process.
@@ -123,6 +125,7 @@ struct Shared {
     explorer_mini_window: Vec<u16>,
     start_with_windows: Vec<u16>,
     exit: Vec<u16>,
+    version: Vec<u16>,
     on_event: Box<dyn Fn(TrayEvent) + Send + Sync>,
     current: Mutex<Current>,
 }
@@ -174,6 +177,7 @@ impl Tray {
             explorer_mini_window: wide(&menu.explorer_mini_window),
             start_with_windows: wide(&menu.start_with_windows),
             exit: wide(&menu.exit),
+            version: wide(&menu.version),
             on_event: Box::new(on_event),
             current: Mutex::new(Current {
                 state: TrayState::Idle,
@@ -502,6 +506,8 @@ fn show_menu(window: HWND, x: i32, y: i32) {
         );
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(menu, MF_STRING, EXIT, shared.exit.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, shared.version.as_ptr());
         SetMenuDefaultItem(menu, OPEN as u32, 0);
         SetForegroundWindow(window);
         let chosen = TrackPopupMenu(
