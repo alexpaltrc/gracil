@@ -1,6 +1,7 @@
-# Draws Gracil's icons from the marble's shapes, in Windows 11's own neutral colors (ADR 0031):
-# the icons of gracil.exe and its window in crates/gracil-ui/icons. The icon always contrasts with
-# Windows: on a light taskbar or theme it is the dark version, on a dark one the light version.
+# Draws Gracil's icons from the drawings of the marble in design/icon, in Windows 11's own neutral
+# colors (ADR 0031): the icons of gracil.exe and its window in crates/gracil-ui/icons. The icon
+# always contrasts with Windows: on a light taskbar or theme it is the dark version, on a dark one
+# the light version.
 #
 #   scripts/icons.ps1
 #
@@ -14,15 +15,23 @@ Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path $PSScriptRoot -Parent
 $icons = Join-Path $root 'crates\gracil-ui\icons'
+$images = Join-Path $root 'docs\images'
 
-# Windows 11's app backgrounds and text, and a neutral grey marble that reads on both.
-$sphere = '#8A8A8A'
 # Gracil Dev's band: a warm amber that reads on both tiles, with near-black letters.
 $amber = '#F7A70A'
 $amberInk = '#1A1A1A'
+
+# A drawing of the marble: its support, then the marble, each with its outline and color.
+function Drawing([string]$name) {
+    $svg = [xml](Get-Content -Raw (Join-Path $root "design\icon\$name.svg"))
+    $support, $sphere = $svg.svg.g.path
+    @{ Support = $support; Sphere = $sphere }
+}
+
+# Windows 11's app backgrounds, each with the drawing that reads on it and its hairline edge.
 $tones = @{
-    dark  = @{ Tile = '#202020'; Support = '#FFFFFF'; Sphere = $sphere; Edge = '#FFFFFF' }
-    light = @{ Tile = '#F3F3F3'; Support = '#1A1A1A'; Sphere = $sphere; Edge = '#1A1A1A' }
+    dark  = @{ Tile = '#202020'; Drawing = (Drawing 'gracil-for-dark'); Edge = '#FFFFFF' }
+    light = @{ Tile = '#F3F3F3'; Drawing = (Drawing 'gracil-for-light'); Edge = '#1A1A1A' }
 }
 
 function Color([string]$hex, [int]$alpha = 255) {
@@ -30,35 +39,31 @@ function Color([string]$hex, [int]$alpha = 255) {
     [System.Drawing.Color]::FromArgb($alpha, $c.R, $c.G, $c.B)
 }
 
-# The artwork's coordinates (a 249 x 279 box centred on 124.5, 139.5) to pixels: the glyph sits
-# in the middle of the tile at `glyph` of its usual size on the 48 grid.
-function Shapes([single]$px, [single]$glyph) {
+# An outline of the drawing in pixels: its coordinates (a 249 x 279 box centred on 124.5, 139.5)
+# land in the middle of the tile, at `glyph` of their usual size on the 48 grid. It reads what the
+# drawings use: M, L, Q, C and Z, with the positions separated by spaces.
+function Outline([string]$drawn, [single]$px, [single]$glyph) {
     $k = $px / 48 * 0.245398773006 * $glyph
     $at = { param($x, $y) New-Object System.Drawing.PointF(($px / 2 + ($x - 124.5) * $k), ($px / 2 + ($y - 139.5) * $k)) }
-    # A quadratic curve as the cubic Windows draws.
-    $quad = {
-        param($path, $x0, $y0, $cx, $cy, $x1, $y1)
-        $path.AddBezier((& $at $x0 $y0), (& $at ($x0 + 2 / 3 * ($cx - $x0)) ($y0 + 2 / 3 * ($cy - $y0))),
-            (& $at ($x1 + 2 / 3 * ($cx - $x1)) ($y1 + 2 / 3 * ($cy - $y1))), (& $at $x1 $y1))
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    foreach ($step in [regex]::Matches($drawn, '([A-Za-z])([^A-Za-z]*)')) {
+        $n = [double[]]@(-split $step.Groups[2].Value)
+        switch -CaseSensitive ($step.Groups[1].Value) {
+            'M' { }
+            'L' { $path.AddLine((& $at $x0 $y0), (& $at $n[0] $n[1])) }
+            # A quadratic curve as the cubic Windows draws.
+            'Q' {
+                $cx, $cy, $x1, $y1 = $n
+                $path.AddBezier((& $at $x0 $y0), (& $at ($x0 + 2 / 3 * ($cx - $x0)) ($y0 + 2 / 3 * ($cy - $y0))),
+                    (& $at ($x1 + 2 / 3 * ($cx - $x1)) ($y1 + 2 / 3 * ($cy - $y1))), (& $at $x1 $y1))
+            }
+            'C' { $path.AddBezier((& $at $x0 $y0), (& $at $n[0] $n[1]), (& $at $n[2] $n[3]), (& $at $n[4] $n[5])) }
+            'Z' { $path.CloseFigure() }
+            default { throw "The drawing uses $_, which this script can't read." }
+        }
+        if ($n.Count) { $x0, $y0 = $n[-2..-1] }
     }
-
-    $l = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $l.AddLine((& $at 43 66), (& $at 73 66))
-    $l.AddLine((& $at 73 66), (& $at 73 157))
-    & $quad $l 73 157 73 183 100 183
-    $l.AddLine((& $at 100 183), (& $at 206 183))
-    $l.AddLine((& $at 206 183), (& $at 206 213))
-    $l.AddLine((& $at 206 213), (& $at 96 213))
-    & $quad $l 96 213 43 213 43 159
-    $l.CloseFigure()
-
-    $o = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $o.AddBezier((& $at 168 145), (& $at 168 124), (& $at 151 108), (& $at 131 108))
-    $o.AddBezier((& $at 131 108), (& $at 111 108), (& $at 94 124), (& $at 94 145))
-    $o.AddBezier((& $at 94 145), (& $at 94 166), (& $at 111 183), (& $at 131 183))
-    $o.AddBezier((& $at 131 183), (& $at 151 183), (& $at 168 166), (& $at 168 145))
-    $o.CloseFigure()
-    , @($l, $o)
+    $path
 }
 
 function Tile([single]$px, [single]$inset, [single]$radius) {
@@ -111,9 +116,9 @@ function Picture([int]$px, $tone, [bool]$rounded, [bool]$dev = $false) {
         $g.Clear((Color $tone.Tile))
         $glyph = 0.74
     }
-    $shapes = Shapes $px $glyph
-    $g.FillPath((New-Object System.Drawing.SolidBrush (Color $tone.Support)), $shapes[0])
-    $g.FillPath((New-Object System.Drawing.SolidBrush (Color $tone.Sphere)), $shapes[1])
+    foreach ($part in $tone.Drawing.Support, $tone.Drawing.Sphere) {
+        $g.FillPath((New-Object System.Drawing.SolidBrush (Color $part.fill)), (Outline $part.d $px $glyph))
+    }
     if ($dev) { Band $g $px }
     $g.Dispose()
     $bitmap
@@ -149,4 +154,11 @@ Ico $tones.dark 'gracil-app-dark.ico'
 Ico $tones.light 'gracil-app-light.ico'
 Ico $tones.dark 'gracil-dev-dark.ico' $true
 Ico $tones.light 'gracil-dev-light.ico' $true
-Write-Host "Icons drawn in $icons"
+
+foreach ($tone in 'dark', 'light') {
+    $bitmap = Picture 256 $tones[$tone] $true
+    $behind = if ($tone -eq 'dark') { 'light' } else { 'dark' }
+    $bitmap.Save((Join-Path $images "icon-on-$behind.png"))
+    $bitmap.Dispose()
+}
+Write-Host "Icons drawn in $icons and $images"

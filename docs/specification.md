@@ -127,6 +127,7 @@ gracil/
 │   ├── gracil-core/
 │   ├── gracil-ui/       with icons/ and gracil.rc
 │   └── gracil-windows/
+├── design/              the originals of the icon, and how each picture is made (ADR 0100)
 ├── docs/
 │   ├── architecture/
 │   ├── decisions/
@@ -139,7 +140,8 @@ gracil/
 ```
 
 A crate holds what only it uses, a script's data sits beside the script, and the root holds only
-what must be there (ADR 0077). Material that isn't code lives outside the repository (ADR 0074).
+what must be there (ADR 0077). Material that isn't code is in the repository too, with its originals
+in `design/`; drafts and tests are not (ADR 0100).
 This structure may evolve when there is a real reason. Do not create directories merely to appear
 organized. Do not create empty architectural layers that provide no value. Every directory and
 abstraction should have a clear responsibility.

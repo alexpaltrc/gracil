@@ -79,10 +79,12 @@ The installer's name carries the version from `Cargo.toml` ([versioning](version
 
 ## Icons
 
-`scripts/icons.ps1` draws the window's icon files in `crates/gracil-ui/icons` from the marble's
-shapes, in Windows 11's neutrals: a dark tile for a light taskbar or theme, a light one for a dark
-taskbar or theme ([ADR 0031](../decisions/0031-windows-11-colors.md)), and the same two for
-Gracil Dev with an amber "Dev" band, which a development build or the `dev` feature links in
-instead ([ADR 0082](../decisions/0082-gracil-dev-installed.md)). The files are committed; run
-the script again only when the artwork or the colors change. Windows keeps icons in a cache, so a
+`scripts/icons.ps1` draws the window's icon files in `crates/gracil-ui/icons`, and the README's
+pictures of the icon, from the drawings of the marble in
+[`design/icon`](../../design/README.md). In Windows 11's neutrals: a dark tile for a light taskbar
+or theme, a light one for a dark taskbar or theme
+([ADR 0031](../decisions/0031-windows-11-colors.md)), and the same two for Gracil Dev with an amber
+"Dev" band, which a development build or the `dev` feature links in instead
+([ADR 0082](../decisions/0082-gracil-dev-installed.md)). The files are committed; run the script
+again only when the drawings or the colors change. Windows keeps icons in a cache, so a
 changed icon may only show after signing out.
