@@ -15,6 +15,10 @@ them in and it makes them smaller while they look the same. Rust workspace, Wind
 - Versioning, changelog style and commit rules: `docs/development/versioning.md`.
   The changelog is user-facing, plain language, no technical terms.
 - Tests that touch the filesystem use fresh temporary directories only.
+- **Everything Gracil needs lives in this repository** (ADR 0100). A picture or other file that
+  isn't code comes in only if something uses it today or it is the original or recipe of one that
+  does; `design/README.md` lists each one. Drafts, tests and options not chosen stay out, in a
+  temporary folder; a new version takes the name of the old one. Never keys or personal data.
 - **The documentation always says what is true today** (ADR 0080). Every commit that builds,
   changes or drops something searches `docs/`, `README.md` and `AGENTS.md` for it and updates
   every place that mentions it, including the decision record's **Status** line, its index row,
@@ -38,9 +42,10 @@ them in and it makes them smaller while they look the same. Rust workspace, Wind
 | `crates/gracil-core` | The compression engine: pure Rust, also built and tested on Linux |
 | `crates/gracil-ui` | The app: windows, tray, mini-window (GPUI, drawn with Direct3D 11) |
 | `crates/gracil-windows` | Windows integration; the only crate allowed `unsafe` |
-| `scripts/` | `check.ps1` / `check.sh` (checks), `stage-installer.ps1` (bundles the FFmpeg pinned in `ffmpeg.psd1`), `installer.ps1` / `installer.iss` (the release or Gracil Dev installer), `update.ps1` (installs Gracil Dev), `build-jpegli.ps1`, `licenses.ps1`, `icons.ps1`, `release-notes.ps1` (a release's notes from the changelog), `cloud-setup.sh` (prepares a cloud session) |
+| `scripts/` | `check.ps1` / `check.sh` (checks), `stage-installer.ps1` (bundles the FFmpeg pinned in `ffmpeg.psd1`), `installer.ps1` / `installer.iss` (the release or Gracil Dev installer), `update.ps1` (installs Gracil Dev), `build-jpegli.ps1`, `licenses.ps1`, `icons.ps1` (the icons, from `design/`), `readme-images.ps1` (the README's pictures of the window), `release-notes.ps1` (a release's notes from the changelog), `cloud-setup.sh` (prepares a cloud session) |
 | `.github/workflows/` | `check.yml` (checks on Windows and Linux), `release.yml` (a release's Windows installer, from a pushed tag) |
 | `docs/` | Specification, architecture, decisions, development guides, user explanations |
+| `design/` | The originals of the icon; its `README.md` says what each picture is and how it is made |
 
 - **Check:** `scripts/check.ps1` before every commit; Clippy warnings are errors.
 - **Releases** are built by GitHub from a pushed tag and left as a draft; only the owner

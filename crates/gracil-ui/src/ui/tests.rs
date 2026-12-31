@@ -39,6 +39,26 @@ const NAMES: [&str; 8] = [
     "Concierto.mkv",
 ];
 
+/// The names in the pictures the README shows (`scripts/readme-images.ps1`).
+const ENGLISH_NAMES: [&str; 8] = [
+    "Sunset at the beach.mov",
+    "Summer holidays.jpg",
+    "Family trip.jpg",
+    "Mountains.jpg",
+    "Lake in autumn.png",
+    "Desert road.jpg",
+    "Garden.jpg",
+    "Night sky.jpg",
+];
+
+/// Spanish, whatever language Windows is in, unless `GRACIL_LANGUAGE` is `en`.
+fn language() -> Language {
+    match std::env::var("GRACIL_LANGUAGE").as_deref() {
+        Ok("en") => Language::English,
+        _ => Language::Spanish,
+    }
+}
+
 /// A window with a Gracil of its own, apart from Windows and from any file.
 struct Stand {
     cx: TestAppContext,
@@ -60,7 +80,7 @@ impl Stand {
                 always,
                 ..Settings::default()
             };
-            cx.new(|_| Gracil::new(Text::get(Language::Spanish), settings))
+            cx.new(|_| Gracil::new(Text::get(language()), settings))
         });
         let shown = gracil.clone();
         let text = cx.update(|cx| theme::text_scale(cx));
@@ -129,9 +149,13 @@ impl Stand {
     /// Files with no picture of their own.
     fn add_plain(&mut self, files: usize) -> Vec<JobId> {
         self.change(|gracil| {
-            let name = |at: usize| match NAMES.get(at) {
+            let (names, photo) = match language() {
+                Language::English => (ENGLISH_NAMES, "Photo"),
+                Language::Spanish => (NAMES, "Foto"),
+            };
+            let name = |at: usize| match names.get(at) {
                 Some(name) => (*name).to_owned(),
-                None => format!("Foto {at}.jpg"),
+                None => format!("{photo} {at}.jpg"),
             };
             let from = gracil.queue.len();
             gracil

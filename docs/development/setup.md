@@ -60,8 +60,12 @@ cargo test -p gracil-ui captures -- --ignored   # every moment, theme and scale
 cargo test -p gracil-ui films -- --ignored      # every change of the window, every 40 ms
 ```
 
-`GRACIL_ONLY` saves only those whose name contains it, and `GRACIL_PICTURES` names a folder of
-pictures (`0.png`, `1.png`…) to use as the files' own.
+`GRACIL_LANGUAGE` set to `en` draws them in English, `GRACIL_ONLY` saves only those whose name
+contains it, and `GRACIL_PICTURES` names a folder of pictures (`0.png`, `1.png`…) to use as the
+files' own.
+
+`scripts/readme-images.ps1` uses them to make the README's pictures of the window. Run it when the
+interface changes how it looks ([what each picture is](../../design/README.md)).
 
 To time the real app, `cargo run --profile timing -p gracil-ui` builds one as fast as a release
 that still runs beside the Gracil in daily use (ADR 0078). A development build is slower at
