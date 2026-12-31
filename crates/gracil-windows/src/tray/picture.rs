@@ -6,8 +6,8 @@
 
 use super::TrayState;
 
-/// The support, in the artwork's own coordinates: an L whose corners are rounded with quadratic
-/// curves.
+/// The support, in the coordinates of the drawings in `design/icon`: an L whose corners are rounded
+/// with quadratic curves.
 const SUPPORT: &[Segment] = &[
     Segment::Line(43.0, 66.0),
     Segment::Line(73.0, 66.0),
