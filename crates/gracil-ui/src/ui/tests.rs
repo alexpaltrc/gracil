@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, AppContext as _, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Size,
-    TestAppContext, TestBackgroundExecutorExt as _, point, px, size,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    Size, TestAppContext, point, px, size,
 };
 use gracil_core::job::JobEvent;
 
@@ -203,14 +203,18 @@ impl Stand {
         self.frame();
     }
 
-    fn click(&mut self, position: Point<Pixels>, click_count: usize) {
-        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
-        // What only shows under the pointer comes up first.
+    fn point_at(&mut self, position: Point<Pixels>) {
         self.input(PlatformInput::MouseMove(MouseMoveEvent {
             position,
             pressed_button: None,
-            modifiers,
+            modifiers: Modifiers::default(),
         }));
+    }
+
+    fn click(&mut self, position: Point<Pixels>, click_count: usize) {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        // What only shows under the pointer comes up first.
+        self.point_at(position);
         self.frame();
         self.input(PlatformInput::MouseDown(MouseDownEvent {
             button,
@@ -228,7 +232,7 @@ impl Stand {
     }
 
     fn frame(&mut self) {
-        self.cx.executor().advance_clock(FRAME);
+        self.cx.advance_clock(FRAME);
         self.cx.run_until_parked_with_frame();
     }
 
@@ -335,6 +339,30 @@ fn nothing_is_drawn_at_rest() {
     let mut stand = Stand::new(true, Palette::new(true, None), 1.0, Some(Choice::SaveCopy));
     working(&mut stand, 6, 1);
     still(&mut stand, "files wait in the mini-window");
+}
+
+/// The controls that can wait come with the pointer and leave with it, even while the work goes on
+/// drawing the window.
+#[test]
+fn the_controls_leave_with_the_pointer() {
+    for mini in [false, true] {
+        let mut stand = Stand::new(mini, Palette::new(true, None), 1.0, Some(Choice::SaveCopy));
+        working(&mut stand, 6, 1);
+        stand.settle();
+        let away = stand.picture();
+        let inside = point(px(1.0), px(1.0));
+        stand.point_at(inside);
+        stand.settle();
+        assert!(stand.picture() != away, "nothing came, mini: {mini}");
+        stand.input(PlatformInput::MouseExited(MouseExitEvent {
+            position: inside,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }));
+        stand.change(|_| {});
+        stand.settle();
+        assert!(stand.picture() == away, "something stayed, mini: {mini}");
+    }
 }
 
 /// The keyboard goes past the rows in view, and the list follows it.
@@ -683,6 +711,8 @@ fn captures() {
                 let always = (!moment.contains("elegir")).then_some(Choice::SaveCopy);
                 let mut stand = Stand::new(mini, palette, scale, always);
                 prepare(&mut stand);
+                // With the controls that only show under the pointer.
+                stand.point_at(point(px(1.0), px(1.0)));
                 stand.settle();
                 stand
                     .picture()
@@ -811,6 +841,8 @@ fn films() {
             let mini = name.contains("mini");
             let mut stand = Stand::new(mini, Palette::new(dark, None), 1.0, Some(Choice::SaveCopy));
             prepare(&mut stand);
+            // With the controls that only show under the pointer.
+            stand.point_at(point(px(1.0), px(1.0)));
             stand.settle();
             let folder = folder.join(name);
             std::fs::create_dir_all(&folder).unwrap();
