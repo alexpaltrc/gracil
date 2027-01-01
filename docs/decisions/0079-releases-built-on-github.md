@@ -4,6 +4,7 @@
 is made (`docs/development/versioning.md`); what is released is unchanged
 ([ADR 0050](0050-portable-and-open-source.md)).
 Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
+A newer FFmpeg is pinned since 2026-12-31 (item 4).
 
 **Context.** The zip of a release was built on the owner's computer and uploaded by hand. It
 worked, and it had three weak points: what people download came from one personal machine, with
@@ -25,6 +26,8 @@ could tell that the zip came from the public code; and a release needed that com
 4. **The pinned FFmpeg is the one that stays downloadable**: the month's last build of 31 July
    2026, of the same source commit as the copy Gracil had been tested with, which was a daily
    build no longer kept anywhere. Every test and a real video gave the same results with it.
+   *Update (2026-12-31):* it is now the build of 31 December 2026, of FFmpeg 9.1, checked the same
+   way: same levels, scores and sizes, though each program weighs 173 MB instead of 145 MB.
 5. **No release is kept on the owner's computer.** `scripts/portable.ps1` is still what builds
    the Gracil in daily use there (ADR 0073), which is for trying changes at once.
 

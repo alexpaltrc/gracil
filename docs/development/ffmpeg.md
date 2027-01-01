@@ -19,7 +19,7 @@ without a usable copy it shows a quiet line asking to download Gracil again.
 ## The bundled build
 
 `scripts/ffmpeg.psd1` pins the build that goes in the installer, by the SHA-256 of `ffmpeg.exe` and
-`ffprobe.exe`: BtbN's `N-125875-g5d4d3bdc61-20260731 win64-gpl`, the build Gracil was tested with
+`ffprobe.exe`: BtbN's `n9.1-70-g8012bd6348-20261231 win64-gpl-9.1`, the build Gracil was tested with
 (it has `libvmaf`, NVENC, Quick Sync, AMF, `libx265` and SVT-AV1). `scripts/stage-installer.ps1` refuses
 any other. To move to a new build, put its `bin` folder first on `PATH` or pass it with
 `-FFmpeg`, run the integration tests with it, and record its name, source commit and hashes in
