@@ -18,7 +18,10 @@ them, before you delete the old folder and with Gracil closed, copy its `data` f
 ## Windows warned me before opening Gracil. Is it safe?
 
 Windows can warn about unsigned programs. Gracil's code is public, and GitHub builds its installer
-from the tagged code.
+from the tagged code. Installers of the versions after 1.2.1 also carry GitHub's seal, which proves that
+they were built there and that nobody changed them since. With
+[GitHub's command-line tool](https://cli.github.com) anyone can check it:
+`gh attestation verify Gracil-<version>-setup.exe --repo alexpaltrc/gracil`.
 
 ## After installing, is Gracil next to the clock right away?
 

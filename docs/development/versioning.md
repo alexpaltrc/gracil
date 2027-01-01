@@ -15,7 +15,8 @@ crate inherits it.
   section. GitHub builds the code and reads the changelog from that tagged commit.
 - Release: change to `X.Y.Z`, give its section of `CHANGELOG.md` its date, commit, tag `vX.Y.Z`
   and push the tag. GitHub's **release** workflow (`.github/workflows/release.yml`) stops if the
-  tag isn't the version in `Cargo.toml`, builds the installer from that tag and leaves a draft release
+  tag isn't the version in `Cargo.toml`, builds the installer from that tag, seals it
+  ([ADR 0102](../decisions/0102-sealed-installers.md)) and leaves a draft release
   with the installer and that version's section of the changelog as its notes
   (`scripts/release-notes.ps1`); the owner publishes it
   ([ADR 0079](../decisions/0079-releases-built-on-github.md)). To try the build without

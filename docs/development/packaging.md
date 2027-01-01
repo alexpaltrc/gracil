@@ -16,7 +16,13 @@ the first folder on `PATH` whose `ffmpeg.exe` and `ffprobe.exe` have the pinned 
 `cjpegli.exe` has not been built yet, the script first runs `scripts/build-jpegli.ps1`, which needs
 git and Visual Studio Build Tools with the C++ workload, CMake and Ninja.
 
-The installer is unsigned. Windows SmartScreen may warn when it opens.
+The installer has no Windows signature, so SmartScreen may warn when it opens. It does carry GitHub's
+seal ([ADR 0102](../decisions/0102-sealed-installers.md)), which proves the file was built by this
+repository's workflow and hasn't changed since:
+
+```powershell
+gh attestation verify Gracil-X.Y.Z-setup.exe --repo alexpaltrc/gracil --source-ref refs/tags/vX.Y.Z
+```
 
 ## The owner's installed Gracil
 

@@ -11,6 +11,9 @@ on:
 
 permissions:
   contents: write
+  # The seal on the installer (ADR 0102).
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -49,6 +52,11 @@ jobs:
         run: |
           Remove-Item target/jpegli -Recurse -Force -ErrorAction SilentlyContinue
           ./scripts/installer.ps1 -ReleaseBuild -FFmpeg $env:FFMPEG
+      # GitHub signs that this exact file was built here, from this commit (ADR 0102).
+      - name: Seal the installer
+        uses: actions/attest@v4
+        with:
+          subject-path: target/installer/Gracil-*-setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: Gracil

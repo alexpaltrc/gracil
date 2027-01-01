@@ -4,6 +4,7 @@
 is made (`docs/development/versioning.md`); what is released is unchanged
 ([ADR 0050](0050-portable-and-open-source.md)).
 Distribution or uninstall updated by [ADR 0086](0086-installer-only.md).
+Installers are sealed since [ADR 0102](0102-sealed-installers.md).
 A newer FFmpeg is pinned since 2026-12-31 (item 4).
 
 **Context.** The zip of a release was built on the owner's computer and uploaded by hand. It
