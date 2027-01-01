@@ -107,3 +107,4 @@ One file per decision, numbered. To change a decision, add a new record that sup
 | [0100](0100-everything-in-the-repository.md) | Everything Gracil needs lives in the repository, with the originals of its identity in `design/`; drafts and tests stay out (changes 0074) |
 | [0101](0101-photos-keep-their-extra-brightness.md) | Photos keep the map of their extra brightness on HDR screens; an iPhone's is turned into the common kind (changes 0034 and 0097) |
 | [0102](0102-sealed-installers.md) | GitHub seals each installer it builds, so anyone can check that it came from the public code; it is not a Windows signature (adds to 0079 and 0086) |
+| [0103](0103-progress-in-the-taskbar.md) | A line under the icon of Gracil's window in the taskbar grows with the work done, yellow while paused (adds to 0020) |

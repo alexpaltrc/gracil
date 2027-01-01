@@ -701,6 +701,9 @@ hasn't seen yet. When at least one compression job is active, the tray icon must
 communicate Processing. Tray state is driven by scheduler state, not timers. Its tip says the
 state in words (ADR 0066).
 
+While the main window is open or minimized, its button in the taskbar shows the same progress, yellow
+while paused (ADR 0103).
+
 # 54.1 Closing the window minimizes to the tray
 
 *Added after the original specification.*

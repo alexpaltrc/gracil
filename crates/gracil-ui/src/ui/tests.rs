@@ -13,6 +13,7 @@ use gpui::{
 use gracil_core::job::JobEvent;
 
 use gracil_core::queue::JobId;
+use gracil_windows::TaskbarProgress;
 
 use super::picture::Pictures;
 use super::scene::{Moment as Saying, Notice, Scene};
@@ -394,6 +395,29 @@ fn files_are_dropped_over_the_results() {
     assert!(!stand.see(|gracil| gracil.is_carrying() || gracil.pressed.is_some()));
     stand.input(over(FileDropEvent::Submit { position }));
     assert_eq!(stand.see(|gracil| gracil.gathering), 1);
+}
+
+#[test]
+fn the_taskbar_button_follows_the_work() {
+    let mut stand = Stand::main();
+    let shown = |stand: &mut Stand| stand.see(Gracil::taskbar_progress);
+    let ids = stand.add(1);
+    assert_eq!(
+        shown(&mut stand),
+        TaskbarProgress::None,
+        "nothing has started"
+    );
+    stand.compress(ids[0], 0.426);
+    assert_eq!(shown(&mut stand), TaskbarProgress::Working(42));
+    stand.change(|gracil| gracil.paused = true);
+    assert_eq!(shown(&mut stand), TaskbarProgress::Paused(42));
+    stand.change(|gracil| gracil.paused = false);
+    stand.finish(ids[0], Outcome::Failed(Failure::Unreadable));
+    assert_eq!(
+        shown(&mut stand),
+        TaskbarProgress::None,
+        "done, whatever came of it"
+    );
 }
 
 #[test]

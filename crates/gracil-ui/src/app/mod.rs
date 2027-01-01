@@ -355,6 +355,7 @@ impl Gracil {
         }
         self.sync_tray();
         self.sync_title(cx);
+        self.sync_taskbar(cx);
         cx.notify();
     }
 

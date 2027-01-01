@@ -23,6 +23,7 @@ mod numbers;
 mod owner;
 mod process;
 mod quiet;
+mod taskbar;
 mod theme;
 mod thumbnail;
 mod tray;
@@ -47,6 +48,7 @@ pub use quiet::{
     Power, free_memory, free_space, idle_for, on_sleep, own_memory, person_busy, power,
     saving_energy, total_memory, volume_of, work_in_background, work_quietly,
 };
+pub use taskbar::{TaskbarProgress, show_on_taskbar};
 pub use theme::{Accent, Contrast, accent, animations, contrast, has_mica, light_apps};
 pub use thumbnail::{Picture, thumbnail};
 pub use tray::{Tray, TrayEvent, TrayMenu, TrayState};

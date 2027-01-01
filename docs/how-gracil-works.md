@@ -703,6 +703,9 @@ to**, **Show Gracil in File Explorer's menu…** and **Show mini-window when com
 Explorer**; then **Exit**. Its last line, in gray, is the version you have, for example
 **Gracil 1.2.1**.
 
+If you minimize the window instead, a line under its icon in the taskbar grows as the work goes on, and
+turns yellow while the compression is paused.
+
 Click the marble and a small window, the mini-window, opens at once, right next to it, wherever
 your taskbar is. It
 shows the file being compressed and how far along it is; use its button, or click the picture, to

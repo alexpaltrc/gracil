@@ -23,7 +23,7 @@ start `gracil.exe`; no Gracil code runs inside `explorer.exe` (ADR 0058).
 | Crate | Kind | Responsibility | Introduced |
 |---|---|---|---|
 | `gracil-core` | lib | Job state model and the list (`queue`), output naming, FFprobe inspection, capability detection, the quality search, FFmpeg argument construction, progress parsing, image compression, output validation, leftovers. No UI dependency. Its `testing` module, behind the `test-support` feature, gives every crate's tests their temporary folders. | M0 |
-| `gracil-windows` | lib | Everything that needs Windows itself (`windows-sys`): single-instance mutex, named-pipe IPC, process suspend/resume, `ReplaceFileW`, the tray, taskbar geometry, colors and accessibility settings, temperature, idleness, power and processor limits, the pictures File Explorer shows of files, the window's icon, File Explorer's Send to shortcut and main menu (the `windows` crate for their few COM calls). The only crate allowed `unsafe`. | M4/M5 |
+| `gracil-windows` | lib | Everything that needs Windows itself (`windows-sys`): single-instance mutex, named-pipe IPC, process suspend/resume, `ReplaceFileW`, the tray, the progress on the taskbar button, taskbar geometry, colors and accessibility settings, temperature, idleness, power and processor limits, the pictures File Explorer shows of files, the window's icon, File Explorer's Send to shortcut and main menu (the `windows` crate for the few COM calls). The only crate allowed `unsafe`. | M4/M5 |
 | `gracil-ui` | bin `gracil` | GPUI application (ADR 0095): main window, mini-window, settings, the scheduler and its pace, wiring core ↔ Windows layer. | M2 |
 
 Crates are created when they get real content, not ahead of time.

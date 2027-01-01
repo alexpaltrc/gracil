@@ -137,10 +137,10 @@ fn send_to() -> io::Result<PathBuf> {
 }
 
 /// COM, started on this thread for as long as it lives.
-struct Com(bool);
+pub(crate) struct Com(bool);
 
 impl Com {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         // SAFETY: plain call; a thread whose COM is already started gets an error, and then it is
         // not stopped here either.
         #[allow(unsafe_code)]

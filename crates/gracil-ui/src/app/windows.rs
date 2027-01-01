@@ -10,6 +10,7 @@ use gpui::{
     Pixels, PlatformInput, Render, Size, TitlebarOptions, WeakEntity, WindowBounds, WindowHandle,
     WindowKind, WindowOptions, point, px, size,
 };
+use gracil_windows::TaskbarProgress;
 use tracing::error;
 
 use super::*;
@@ -50,6 +51,8 @@ pub(super) struct Windows {
     mini_hovered: bool,
     /// What Windows was last told the main window is called.
     title: String,
+    /// What the main window's button in the taskbar was last told to show.
+    progress: TaskbarProgress,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -286,6 +289,35 @@ impl Gracil {
             cx.defer(move |cx| {
                 let _ = window.update(cx, |_, window, _| window.set_window_title(&title));
             });
+        }
+    }
+
+    /// Shows how far along the work is on the main window's button in the taskbar, when that
+    /// changed (ADR 0103).
+    pub(super) fn sync_taskbar(&mut self, cx: &mut Context<Self>) {
+        let Slot::Open { handle, .. } = self.windows.main else {
+            self.windows.progress = TaskbarProgress::None;
+            return;
+        };
+        let progress = self.taskbar_progress();
+        if self.windows.progress != progress {
+            self.windows.progress = progress;
+            // Outside any update, since Windows may answer the window at once.
+            cx.spawn(async move |_, _| {
+                if let Err(error) = gracil_windows::show_on_taskbar(handle, progress) {
+                    warn!(%error, "could not show the progress in the taskbar");
+                }
+            })
+            .detach();
+        }
+    }
+
+    pub fn taskbar_progress(&self) -> TaskbarProgress {
+        let share = |done: f32| (done * 100.0).floor() as u8;
+        match self.share_done() {
+            Some(done) if self.paused => TaskbarProgress::Paused(share(done)),
+            Some(done) => TaskbarProgress::Working(share(done)),
+            None => TaskbarProgress::None,
         }
     }
 
@@ -565,14 +597,19 @@ impl Gracil {
         }
     }
 
-    /// How the work goes, as the tray's picture and the words beside it.
-    pub(super) fn look(&self) -> (TrayState, String) {
-        // Like the line around the picture: the whole list when there is more than one file (ADR 0034, item 13).
-        let done = self.working().map(|job| {
+    /// How much is done while something is being worked on, `0.0..=1.0`. Like the line around the
+    /// picture: of the whole list when there is more than one file (ADR 0034, item 13).
+    fn share_done(&self) -> Option<f32> {
+        self.working().map(|job| {
             self.list_progress()
                 .map_or(job.fraction.unwrap_or(0.0), |list| list.fraction)
                 .clamp(0.0, 1.0) as f32
-        });
+        })
+    }
+
+    /// How the work goes, as the tray's picture and the words beside it.
+    pub(super) fn look(&self) -> (TrayState, String) {
+        let done = self.share_done();
         let state = match done {
             Some(_) if self.paused => TrayState::Paused,
             // Steps of 1/40 are plenty for a ring 16 pixels wide.
