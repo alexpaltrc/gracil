@@ -1,7 +1,9 @@
 # 0097 — Photos with movement keep their video
 
 **Status:** Accepted, built (2026-12-30). Adds to items 1, 10 and 11 of
-[0034](0034-image-standard.md).
+[0034](0034-image-standard.md). *Changed 2026-12-31 by
+[ADR 0101](0101-photos-keep-their-extra-brightness.md):* a gain map on its own is kept too (last
+paragraph).
 
 ## Why
 
@@ -24,4 +26,5 @@ a word, and with **Replace** so was the only copy of it.
    An iPhone's Live Photo is not this: its video is a file of its own, which Gracil doesn't touch.
 
 What follows the picture is only kept when it holds a video. Anything else there (a gain map or a
-small preview on its own) is still left out, as item 11 says.
+small preview on its own) is still left out, as item 11 says. *Since
+[ADR 0101](0101-photos-keep-their-extra-brightness.md) a gain map is kept; a small preview is not.*

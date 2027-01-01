@@ -21,6 +21,8 @@ pub struct HeifInfo {
     pub hdr: bool,
     /// The primary picture's transparency (alpha), kept as a picture of its own.
     pub alpha: Option<Alpha>,
+    /// The map of the primary picture's extra brightness on an HDR screen.
+    pub gain_map: Option<GainMap>,
 }
 
 /// The item holding the primary picture's transparency.
@@ -30,6 +32,31 @@ pub struct Alpha {
     /// Laid out as a grid of tiles, which FFmpeg reads only one tile at a time.
     pub grid: bool,
 }
+
+/// The items holding the primary picture's HDR gain map (ADR 0101).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GainMap {
+    /// The pictures it is made of, left to right and top to bottom: one, or a grid's tiles.
+    pub tiles: Vec<u32>,
+    /// For a grid, its columns and the size it is cut to.
+    pub grid: Option<(usize, u32, u32)>,
+    /// How many quarter turns to the left put it upright.
+    pub turns: u8,
+    pub said: GainMapSaid,
+}
+
+/// How a photo says what its gain map means.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GainMapSaid {
+    /// As ISO 21496-1 does.
+    Iso(Vec<u8>),
+    /// As iPhones did before, with the map's own XMP packet.
+    Apple(Option<Vec<u8>>),
+}
+
+/// The most tiles a gain map may have: each is a picture FFmpeg is asked for by name, and a
+/// program can only be told so much at once.
+const MOST_TILES: usize = 128;
 
 /// Whether the photo comes with the few seconds of video some phones record with it, kept in a
 /// box of its own.
@@ -145,6 +172,102 @@ pub fn read(data: &[u8]) -> HeifInfo {
         .unwrap_or_default();
     // A lone one may describe another picture, such as a gain map: it has to be the primary's.
     info.xmp = describing(&xmp_items).and_then(content);
+    info.gain_map = primary.and_then(|primary| {
+        let kind_of = |item: u32| {
+            items
+                .iter()
+                .find(|(id, _)| *id == item)
+                .map(|(_, kind)| kind)
+        };
+        let properties_of = |item: u32| {
+            associations
+                .iter()
+                .filter(move |(id, _)| *id == item)
+                .flat_map(|(_, indices)| indices)
+                .filter_map(|&index| index.checked_sub(1).and_then(|i| properties.get(i)))
+        };
+        let made_of = children()
+            .find(|b| &b.kind == b"iref")
+            .map(|b| read_references(b.body, b"dimg"))
+            .unwrap_or_default();
+        let parts = |item: u32| -> Vec<u32> {
+            made_of
+                .iter()
+                .filter(|(from, _)| *from == item)
+                .map(|(_, to)| *to)
+                .collect()
+        };
+        // The standard's way: an item made of the primary picture and its map.
+        let iso =
+            items
+                .iter()
+                .filter(|(_, kind)| kind == b"tmap")
+                .find_map(|&(id, _)| match parts(id).as_slice() {
+                    [base, map] if *base == primary => {
+                        let said = content(id)?;
+                        let (0, said) = said.split_first()? else {
+                            return None;
+                        };
+                        Some((*map, GainMapSaid::Iso(said.to_vec())))
+                    }
+                    _ => None,
+                });
+        let (map, said) = iso.or_else(|| {
+            let map = auxiliary.iter().find(|(from, to)| {
+                *to == primary
+                    && properties_of(*from).any(|p| {
+                        &p.kind == b"auxC"
+                            && p.body
+                                .get(4..)
+                                .is_some_and(|urn| urn.starts_with(APPLE_GAIN_MAP))
+                    })
+            });
+            let &(map, _) = map?;
+            let xmp = xmp_items
+                .iter()
+                .find(|&&id| references.contains(&(id, map)))
+                .and_then(|&id| content(id));
+            Some((map, GainMapSaid::Apple(xmp)))
+        })?;
+
+        // FFmpeg turns the main picture; the map is turned here, and has to be turned alike.
+        // Mirrored ones, which no phone is known to write, are not followed, and neither are those
+        // cut by more than the row or two that round a size.
+        let turns = |item: u32| {
+            let mut turns = 0;
+            for property in properties_of(item) {
+                match &property.kind {
+                    b"irot" => turns = property.body.first()? & 3,
+                    b"clap" => {
+                        let size = properties_of(item).find(|p| &p.kind == b"ispe")?;
+                        if !barely_cut(property.body, size.body)? {
+                            return None;
+                        }
+                    }
+                    b"imir" => return None,
+                    _ => {}
+                }
+            }
+            Some(turns)
+        };
+        let turned = turns(map).filter(|turned| turns(primary) == Some(*turned))?;
+        let (tiles, grid) = if kind_of(map) == Some(b"grid") {
+            let (rows, columns, width, height) = read_grid(&content(map)?)?;
+            let tiles = parts(map);
+            if tiles.len() != rows * columns || tiles.len() > MOST_TILES {
+                return None;
+            }
+            (tiles, Some((columns, width, height)))
+        } else {
+            (vec![map], None)
+        };
+        Some(GainMap {
+            tiles,
+            grid,
+            turns: turned,
+            said,
+        })
+    });
     // The only EXIF data there is speaks of the photo, whatever it says it describes.
     info.exif = describing(&exif_items)
         .or(match exif_items.as_slice() {
@@ -159,6 +282,35 @@ pub fn read(data: &[u8]) -> HeifInfo {
             Some(super::exif::strip_prefix(tiff).to_vec())
         });
     info
+}
+
+/// What an iPhone calls the map of its photo's extra brightness.
+const APPLE_GAIN_MAP: &[u8] = b"urn:com:apple:photo:2020:aux:hdrgainmap";
+
+/// Whether a picture of the size in `ispe` keeps all but at most one part in a hundred of its
+/// width and height once cut as `clap` says.
+fn barely_cut(clap: &[u8], ispe: &[u8]) -> Option<bool> {
+    let keeps = |cut: usize, whole: usize| {
+        let (n, d) = (u64::from(be32(clap, cut)?), u64::from(be32(clap, cut + 4)?));
+        Some(d != 0 && n * 100 >= u64::from(be32(ispe, whole)?) * d * 99)
+    };
+    Some(keeps(0, 4)? && keeps(8, 8)?)
+}
+
+/// A grid's rows and columns, and the width and height of the picture its tiles make.
+fn read_grid(body: &[u8]) -> Option<(usize, usize, u32, u32)> {
+    let (rows, columns) = (*body.get(2)?, *body.get(3)?);
+    let (width, height) = if body.get(1)? & 1 == 0 {
+        (u32::from(be16(body, 4)?), u32::from(be16(body, 6)?))
+    } else {
+        (be32(body, 4)?, be32(body, 8)?)
+    };
+    Some((
+        usize::from(rows) + 1,
+        usize::from(columns) + 1,
+        width,
+        height,
+    ))
 }
 
 struct Atom<'a> {
@@ -589,5 +741,141 @@ mod tests {
     fn anything_else_finds_nothing() {
         assert_eq!(read(b"not a heif file at all"), HeifInfo::default());
         assert_eq!(read(&[]), HeifInfo::default());
+    }
+
+    /// A HEIF file whose item 1 is the picture and item 2 its gain map: a grid of items 4 and 5
+    /// with `grid`, and told by item 3 as ISO 21496-1 says, or with `apple`, as an iPhone does,
+    /// with item 6 its XMP. `primary` and `map` are more properties of each.
+    fn gain_mapped(apple: bool, grid: bool, primary: &[Vec<u8>], map: &[Vec<u8>]) -> Vec<u8> {
+        let infe = |id: u16, kind: &[u8; 4], rest: &[u8]| {
+            full(
+                b"infe",
+                2,
+                &[&id.to_be_bytes(), &[0, 0][..], kind, rest].concat(),
+            )
+        };
+        let map_kind = if grid { b"grid" } else { b"hvc1" };
+        let mut items = vec![infe(1, b"hvc1", b"\0"), infe(2, map_kind, b"\0")];
+        if apple {
+            items.push(infe(6, b"mime", b"\0application/rdf+xml\0"));
+        } else {
+            items.push(infe(3, b"tmap", b"\0"));
+        }
+        let count = (items.len() as u16).to_be_bytes();
+        let iinf = full(b"iinf", 0, &[&count[..], &items.concat()].concat());
+
+        let refer = |kind: &[u8; 4], from: u16, to: &[u16]| {
+            let mut body = [from, to.len() as u16].map(u16::to_be_bytes).concat();
+            to.iter().for_each(|id| body.extend(id.to_be_bytes()));
+            boxed(kind, &body)
+        };
+        let mut references = if apple {
+            [refer(b"auxl", 2, &[1]), refer(b"cdsc", 6, &[2])].concat()
+        } else {
+            refer(b"dimg", 3, &[1, 2])
+        };
+        if grid {
+            references.extend(refer(b"dimg", 2, &[4, 5]));
+        }
+        let iref = full(b"iref", 0, &references);
+
+        // The grid: one row of two columns, 200 by 100. The standard's words: version 0, and more.
+        let contents: [(u16, &[u8]); 3] = [
+            (2, b"\0\0\0\x01\0\xc8\0\x64"),
+            (3, b"\0said"),
+            (6, b"<map/>"),
+        ];
+        let mut iloc = vec![0x44, 0, 0, 3];
+        let mut idat = Vec::new();
+        for (item, content) in contents {
+            iloc.extend([item, 1, 0, 1].map(u16::to_be_bytes).concat());
+            iloc.extend(
+                [idat.len() as u32, content.len() as u32]
+                    .map(u32::to_be_bytes)
+                    .concat(),
+            );
+            idat.extend_from_slice(content);
+        }
+
+        let auxc = full(b"auxC", 0, &[APPLE_GAIN_MAP, b"\0"].concat());
+        let mut ipco = Vec::new();
+        let mut ipma = 2u32.to_be_bytes().to_vec();
+        let mut index = 0;
+        let of_map = [
+            map,
+            if apple {
+                std::slice::from_ref(&auxc)
+            } else {
+                &[]
+            },
+        ]
+        .concat();
+        for (item, properties) in [(1u16, primary), (2, &of_map)] {
+            ipma.extend(item.to_be_bytes());
+            ipma.push(properties.len() as u8);
+            for property in properties {
+                index += 1;
+                ipma.push(index);
+                ipco.extend_from_slice(property);
+            }
+        }
+        let iprp = [boxed(b"ipco", &ipco), full(b"ipma", 0, &ipma)].concat();
+        let meta = [
+            full(b"pitm", 0, &1u16.to_be_bytes()),
+            iinf,
+            iref,
+            full(b"iloc", 1, &iloc),
+            boxed(b"idat", &idat),
+            boxed(b"iprp", &iprp),
+        ];
+        let mut file = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
+        file.extend(full(b"meta", 0, &meta.concat()));
+        file
+    }
+
+    #[test]
+    fn finds_the_gain_map_however_it_is_told() {
+        let one = GainMap {
+            tiles: vec![2],
+            grid: None,
+            turns: 0,
+            said: GainMapSaid::Iso(b"said".to_vec()),
+        };
+        let found = |apple, grid| read(&gain_mapped(apple, grid, &[], &[])).gain_map;
+        assert_eq!(found(false, false), Some(one.clone()));
+        let tiled = GainMap {
+            tiles: vec![4, 5],
+            grid: Some((2, 200, 100)),
+            ..one.clone()
+        };
+        assert_eq!(found(false, true), Some(tiled));
+        let apple = GainMap {
+            said: GainMapSaid::Apple(Some(b"<map/>".to_vec())),
+            ..one
+        };
+        assert_eq!(found(true, false), Some(apple));
+        assert_eq!(read(&sample(1)).gain_map, None);
+    }
+
+    #[test]
+    fn follows_only_a_gain_map_laid_out_as_its_picture() {
+        let turned = |turns: u8| boxed(b"irot", &[turns]);
+        let sized = full(b"ispe", 0, &[1000u32, 850].map(u32::to_be_bytes).concat());
+        let cut = |height: u32| {
+            let numbers = [1000, 1, height, 1, 0, 1, 0, 1];
+            boxed(b"clap", &numbers.map(u32::to_be_bytes).concat())
+        };
+        let turns = |primary: &[Vec<u8>], map: &[Vec<u8>]| {
+            read(&gain_mapped(false, false, primary, map))
+                .gain_map
+                .map(|map| map.turns)
+        };
+        assert_eq!(turns(&[turned(3)], &[turned(3)]), Some(3));
+        assert_eq!(turns(&[turned(3)], &[]), None, "turned apart");
+        let mirrored = [boxed(b"imir", &[0])];
+        assert_eq!(turns(&mirrored, &mirrored), None);
+        // An iPhone cuts the odd row that rounds a size.
+        assert_eq!(turns(&[sized.clone(), cut(849)], &[]), Some(0));
+        assert_eq!(turns(&[sized, cut(600)], &[]), None);
     }
 }

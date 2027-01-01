@@ -632,6 +632,55 @@ fn a_photo_with_movement_keeps_its_video() {
 }
 
 #[test]
+fn a_photo_keeps_the_map_of_its_extra_brightness() {
+    let Some(engine) = engine() else { return };
+    if engine.jpegli.is_none() {
+        eprintln!("skipped: jpegli isn't built (scripts/build-jpegli.ps1)");
+        return;
+    }
+    let dir = TempDir::new();
+    let picture = |name: &str, size: &str| {
+        let path = dir.0.join(name);
+        let status = Command::new(engine.toolchain.ffmpeg_path())
+            .args(["-hide_banner", "-v", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=s={size}:d=1,noise=alls=20"))
+            .args(["-frames:v", "1", "-q:v", "1", "-update", "1"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::read(&path).unwrap()
+    };
+    // Both pictures say what they are, as Ultra HDR writes them.
+    let saying = |picture: &[u8], xmp: &str| {
+        let xmp = format!("http://ns.adobe.com/xap/1.0/\0{xmp}");
+        let length = (xmp.len() as u16 + 2).to_be_bytes();
+        let segment = [&[0xff, 0xe1], &length[..], xmp.as_bytes()].concat();
+        [&picture[..2], &segment, &picture[2..]].concat()
+    };
+    let map = saying(&picture("map.jpg", "400x300"), "<a hdrgm:GainMapMax='2'/>");
+    let says = format!("<a hdrgm:Version='1.0' Item:Length='{}'/>", map.len());
+    let photo = [
+        saying(&picture("plain.jpg", "1600x1200"), &says),
+        map.clone(),
+    ]
+    .concat();
+    let source = dir.0.join("sunset.jpg");
+    fs::write(&source, &photo).unwrap();
+
+    let result = images::compress(&engine, &source, &JobControl::default(), &mut |_| {}).unwrap();
+    let made = fs::read(&result.temp).unwrap();
+    fs::remove_file(&result.temp).unwrap();
+    assert!(made.ends_with(&map), "the map is there, at the end");
+    assert!(
+        made.windows(says.len())
+            .any(|bytes| bytes == says.as_bytes()),
+        "and the photo still says so"
+    );
+    assert!(made.len() < photo.len() * 8 / 10);
+}
+
+#[test]
 fn a_video_with_fuller_color_comes_out_as_every_device_plays_it() {
     let Some(engine) = engine() else { return };
     let dir = TempDir::new();

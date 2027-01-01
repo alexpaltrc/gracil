@@ -512,10 +512,15 @@ makes them smaller, and you choose **Replace** or **Save copy**.
 - **Photos with movement:** some phones record a few seconds of video with each photo, in the same
   file. In a JPEG, Gracil makes the picture smaller and keeps that video as it is. A HEIC with
   its video inside is left exactly as it is.
-- **Not accepted:** moving images (for now), TIFF files with several pages (a scanned
-  document, for example) or with colors made for a printing press, camera RAW files, JPEG XL, and photos stored in HDR. They are left
-  exactly as they are, and Gracil says what to do instead. Kinds of file that are never accepted
-  aren't offered in the file picker or in File Explorer's menu.
+- **Photos that shine on HDR screens:** recent phones store with a photo how much brighter the sun, a
+  lamp or a reflection gets on a screen that can show it. Gracil keeps that, also when it turns an
+  iPhone photo (HEIC) into a JPEG. A picture with transparency becomes a PNG, which
+  can't hold it.
+- **Not accepted:** moving images (for now), TIFF files with several pages (a scanned document, for
+  example) or with colors made for a printing press, camera RAW files, JPEG XL, and pictures stored
+  only in HDR, without an ordinary version inside. They are left exactly as they are, and Gracil
+  says what to do instead. Kinds of file that are never accepted aren't offered in the file picker
+  or in File Explorer's menu.
 - **How long:** a phone photo takes under a second, or a few seconds when it was already
   compressed; a large PNG a few seconds; a very large photo compressed again about ten seconds.
   Gracil only checks how a result looks when it could be kept, and while one photo is being made

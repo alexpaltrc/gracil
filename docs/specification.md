@@ -1033,8 +1033,8 @@ The decisions (ADR 0034 unless named):
    - A JPEG with a **video after its picture** (a photo with movement, as many phones take) keeps
      that video as it is; a HEIC with one inside is not accepted, since it would be lost
      (ADR 0097).
-   - A gain-map photo becomes its normal picture; true HDR (PQ, HLG) is left as it is; there is
-     no size limit.
+   - A photo with an **HDR gain map** keeps it, also when a HEIC or an AVIF becomes a JPEG
+     (ADR 0101); true HDR (PQ, HLG) is left as it is; there is no size limit.
 4. **The engine**: the JPEG encoder is jpegli only, built by Gracil from Google's official
    repository (github.com/google/jpegli) at a pinned commit and included in the installer; nothing
    from libjxl or JPEG XL is used. jpegli reads JPEG directly (through the libjpeg-turbo copy in

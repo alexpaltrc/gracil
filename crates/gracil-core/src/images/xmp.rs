@@ -5,7 +5,7 @@
 
 const ORIENTATION: &[u8] = b"tiff:Orientation";
 
-/// Whether the packet describes an HDR gain map, which no result has (ADR 0034, item 11).
+/// Whether the packet describes an HDR gain map, which only a result with one may say (ADR 0101).
 pub fn is_gain_map(xmp: &[u8]) -> bool {
     xmp.windows(6).any(|bytes| bytes == b"hdrgm:")
 }

@@ -105,3 +105,4 @@ One file per decision, numbered. To change a decision, add a new record that sup
 | [0098](0098-transparent-videos.md) | Videos with a transparent background are left as they are; one that only could be transparent is compressed |
 | [0099](0099-version-in-the-tray-menu.md) | The version is the last line of the tray menu, and nowhere else in the app |
 | [0100](0100-everything-in-the-repository.md) | Everything Gracil needs lives in the repository, with the originals of its identity in `design/`; drafts and tests stay out (changes 0074) |
+| [0101](0101-photos-keep-their-extra-brightness.md) | Photos keep the map of their extra brightness on HDR screens; an iPhone's is turned into the common kind (changes 0034 and 0097) |

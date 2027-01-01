@@ -33,6 +33,40 @@ pub fn set_upright(tiff: &mut [u8]) -> bool {
     true
 }
 
+/// How much brighter than white an iPhone's photo gets, from the camera's private notes: entries
+/// 33 and 48, put together as Apple says ("Applying Apple HDR effect to your photos").
+pub fn apple_headroom(tiff: &[u8]) -> Option<f64> {
+    const NOTES: u16 = 0x927c;
+    const START: &[u8] = b"Apple iOS\0\0\x01MM";
+    let order = order(tiff)?;
+    let main = entries(tiff, order, order.u32(tiff, 4)? as usize);
+    let camera = main.iter().find(|entry| entry.tag == EXIF_DIRECTORY)?;
+    let camera = entries(tiff, order, order.u32(camera.value, 0)? as usize);
+    let notes = camera.iter().find(|entry| entry.tag == NOTES)?.value;
+    if !notes.starts_with(START) {
+        return None;
+    }
+    let said = entries(notes, Order::Big, START.len());
+    let number = |tag: u16| {
+        let value = said.iter().find(|entry| entry.tag == tag)?.value;
+        let n = Order::Big.u32(value, 0)?.cast_signed();
+        let d = Order::Big.u32(value, 4)?.cast_signed();
+        (d != 0).then(|| f64::from(n) / f64::from(d))
+    };
+    let (first, second) = (number(33), number(48));
+    if first.is_none() && second.is_none() {
+        return None;
+    }
+    let (first, second) = (first.unwrap_or(0.0), second.unwrap_or(0.0));
+    let stops = match (first < 1.0, second <= 0.01) {
+        (true, true) => 1.8 - 20.0 * second,
+        (true, false) => 1.601 - 0.101 * second,
+        (false, true) => 3.0 - 70.0 * second,
+        (false, false) => 2.303 - 0.303 * second,
+    };
+    Some(stops.max(0.0).exp2())
+}
+
 /// The entries of the main directory that describe a picture rather than lay it out: description,
 /// maker, model, orientation, resolution and its unit, program, date, author, copyright, stars,
 /// and the title, comment, author, keywords and subject Windows writes.
@@ -355,5 +389,63 @@ pub(crate) mod tests {
         }
         assert_eq!(rewritten(b"garbage", 65_000), None);
         assert_eq!(rewritten(b"II*\0\xff\xff\xff\xff", 65_000), None);
+    }
+
+    /// An iPhone photo's data, with these two entries in the camera's private notes.
+    fn with_apple_notes(first: Option<(i32, i32)>, second: Option<(i32, i32)>) -> Vec<u8> {
+        let directory = |entries: &[(u16, u16, u32, u32)]| {
+            let mut out = (entries.len() as u16).to_be_bytes().to_vec();
+            for (tag, kind, count, value) in entries {
+                out.extend([tag.to_be_bytes(), kind.to_be_bytes()].concat());
+                out.extend([count.to_be_bytes(), value.to_be_bytes()].concat());
+            }
+            out.extend([0; 4]);
+            out
+        };
+        let said: Vec<_> = [(33, first), (48, second)]
+            .into_iter()
+            .filter_map(|(tag, value)| Some((tag, value?)))
+            .collect();
+        // The notes: their start, the directory, and the values right after it.
+        let values = 14 + 2 + 12 * said.len() + 4;
+        let entries: Vec<_> = said
+            .iter()
+            .enumerate()
+            .map(|(n, (tag, _))| (*tag, 10, 1, (values + n * 8) as u32))
+            .collect();
+        let mut notes = b"Apple iOS\0\0\x01MM".to_vec();
+        notes.extend(directory(&entries));
+        for (_, (n, d)) in said {
+            notes.extend([n.to_be_bytes(), d.to_be_bytes()].concat());
+        }
+        let mut tiff = b"MM\0*\0\0\0\x08".to_vec();
+        tiff.extend(directory(&[(EXIF_DIRECTORY, 4, 1, 26)]));
+        tiff.extend(directory(&[(0x927c, 7, notes.len() as u32, 44)]));
+        tiff.extend(notes);
+        tiff
+    }
+
+    #[test]
+    fn an_iphones_notes_say_how_bright_its_photo_gets() {
+        let headroom = |first, second| apple_headroom(&with_apple_notes(first, second));
+        // Each of the four cases, as Apple explains them.
+        for (first, second, stops) in [
+            ((1, 2), (1, 200), 1.7),
+            ((1, 2), (1, 1), 1.5),
+            ((3, 2), (1, 100), 2.3),
+            ((3, 2), (1, 1), 2.0),
+        ] {
+            let found = headroom(Some(first), Some(second)).unwrap();
+            assert!((found.log2() - stops).abs() < 1e-9, "{first:?} {second:?}");
+        }
+        assert!(headroom(Some((1, 1)), None).is_some());
+        assert_eq!(headroom(None, None), None);
+        assert_eq!(
+            headroom(Some((1, 0)), None),
+            None,
+            "a fraction over nothing"
+        );
+        assert_eq!(apple_headroom(&with_orientation(6, false)), None);
+        assert_eq!(apple_headroom(b"garbage"), None);
     }
 }

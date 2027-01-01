@@ -14,7 +14,9 @@ images no longer go before waiting videos; they compress beside the video being 
 sooner: a result is measured only when it can be kept, palettes are made as they are needed, and
 the SSIMULACRA2 code lives inside Gracil, scoring to the same bit (items 4–6, 8, 9 and 12). *Added to 2026-12-30 by
 [ADR 0097](0097-photos-with-movement.md):* a photo with movement keeps its video (items 1, 10 and
-11).
+11). *Changed 2026-12-31 by
+[ADR 0101](0101-photos-keep-their-extra-brightness.md):* a photo keeps its HDR gain map (items 1, 10
+and 11).
 
 **Context.** Images follow the video standard (ADR 0028, 0029, 0033): a file's first compression
 looks the same as the original; when that would not be clearly smaller, the file was already
@@ -113,10 +115,10 @@ the two images, about 80 means no difference at normal viewing, 70 is "high qual
     show sideways. A Display P3 photo stays Display P3 through its profile. A HEIC or AVIF that only
     names those colors by their number (`nclx`), without a profile, gets one in the result.
 
-11. **HDR.** A photo with an HDR gain map (recent iPhones and Android phones) becomes its normal
-    picture: the result looks as the photo does on most screens, without the extra brightness on
-    an HDR screen. A picture stored as true HDR (PQ or HLG) is left as it is, with the quiet "!",
-    for now.
+11. **HDR.** A photo with an HDR gain map (recent iPhones and Android phones) keeps it since
+    [ADR 0101](0101-photos-keep-their-extra-brightness.md); before, it became its normal picture,
+    without the extra brightness on an HDR screen. A picture stored as true HDR (PQ or HLG) is left
+    as it is, with the quiet "!", for now.
 12. **Very large images** have no limit. They take longer: for a 48 MP photo, jpegli takes about 2
     seconds and each SSIMULACRA2 measurement about 10, so compressing again can take about half a
     minute. *Corrected by ADR 0068:* measured again on the reference computer, a measurement took

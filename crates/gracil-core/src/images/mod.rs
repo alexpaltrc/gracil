@@ -10,6 +10,7 @@
 //! (HEIC, HEIF, AVIF), and jpegli runs hidden like FFmpeg. jpegli always does the compressing.
 
 mod exif;
+mod gain_map;
 mod heif;
 mod jpeg;
 mod png;
@@ -288,11 +289,12 @@ pub fn compress_prepared(
         Format::Heif if heif::has_movement(&data) => return Err(ImageError::NotAccepted),
         Format::Unknown => return Err(ImageError::Unreadable("unknown format".into())),
         Format::Jpeg => {
-            // A photo with movement keeps its video as it is; only the picture is compressed, and
-            // judged by itself (ADR 0097).
-            let movement = jpeg::movement(&data);
-            let after = movement.map_or(0, <[u8]>::len);
-            let carried = Carried::from_jpeg(&data, movement.is_some());
+            // The video of a photo with movement and the map of its extra brightness stay as
+            // they are; only the picture is compressed, and judged by itself (ADRs 0097 and
+            // 0101).
+            let kept = jpeg::kept_after(&data);
+            let after = kept.map_or(0, <[u8]>::len);
+            let carried = Carried::from_jpeg(&data, kept.is_some());
             job.limit = ((data.len() - after) as f64 * WORTH_IT) as u64;
             let expected = ImageReader::new(Cursor::new(&data))
                 .with_guessed_format()
@@ -306,8 +308,8 @@ pub fn compress_prepared(
             let mut bytes = job.make_jpeg(&input, &carried, expected, reference, &mut |f| {
                 report(on_update, f);
             })?;
-            if let Some(movement) = movement {
-                bytes.extend_from_slice(movement);
+            if let Some(kept) = kept {
+                bytes = jpeg::with_after(&data, bytes, kept);
                 if bytes.len() as u64 > limit {
                     return Err(ImageError::AsSmallAsItGets);
                 }
@@ -334,7 +336,7 @@ pub fn compress_prepared(
             (bytes, Target::Png)
         }
         Format::Heif | Format::WebP | Format::Other => {
-            let decoded = if format == Format::Heif {
+            let mut decoded = if format == Format::Heif {
                 let input = job.scratch.copy_of(&data, source)?;
                 job.decode_with_ffmpeg(&input, &data)?
             } else {
@@ -371,6 +373,17 @@ pub fn compress_prepared(
                 })?;
                 (bytes, Target::Png)
             } else {
+                // The map of its extra brightness goes after the picture, which gets the room
+                // the map leaves (ADR 0101).
+                let map = decoded.gain_map.take();
+                if let Some(map) = &map {
+                    job.limit = job.limit.saturating_sub(map.len() as u64);
+                    decoded.xmp = Some(gain_map::main_xmp(
+                        decoded.xmp.as_deref(),
+                        map.len(),
+                        jpeg::XMP_ROOM,
+                    ));
+                }
                 let input = job.scratch.file("decoded.ppm")?;
                 fs::write(&input, ppm(&decoded.reference)?)?;
                 let carried = Carried::from_parts(
@@ -378,8 +391,13 @@ pub fn compress_prepared(
                     decoded.xmp.as_deref(),
                     decoded.icc.as_deref(),
                 );
+                let carried = if map.is_some() {
+                    carried.with_gain_map()
+                } else {
+                    carried
+                };
                 let expected = (decoded.reference.width, decoded.reference.height);
-                let bytes = job.make_jpeg(
+                let mut bytes = job.make_jpeg(
                     &input,
                     &carried,
                     expected,
@@ -388,6 +406,10 @@ pub fn compress_prepared(
                         report(on_update, f);
                     },
                 )?;
+                if let Some(map) = &map {
+                    bytes = jpeg::with_gain_map(&bytes, map)
+                        .ok_or_else(|| ImageError::Failed("the gain map has no place".into()))?;
+                }
                 (bytes, Target::Jpeg)
             }
         }
@@ -415,6 +437,8 @@ struct Decoded {
     /// The description (XMP), its orientation "upright" too in that case.
     xmp: Option<Vec<u8>>,
     icc: Option<Vec<u8>>,
+    /// The map of its extra brightness, as the JPEG that goes after the picture.
+    gain_map: Option<Vec<u8>>,
 }
 
 /// Decodes with the `image` crate. With `upright`, the picture is turned as its orientation says
@@ -472,6 +496,7 @@ fn decode_with_image(data: &[u8], upright: bool) -> Result<Decoded, ImageError> 
         exif,
         xmp,
         icc,
+        gain_map: None,
     })
 }
 
@@ -502,6 +527,42 @@ fn ppm(reference: &Reference) -> Result<Vec<u8>, ImageError> {
         out.extend_from_slice(&pixel[..3]);
     }
     Ok(out)
+}
+
+/// What makes FFmpeg write one picture as a PNG, quickly: it is only read back.
+const PNG_ARGS: [&str; 9] = [
+    "-frames:v",
+    "1",
+    "-c:v",
+    "png",
+    "-compression_level",
+    "0",
+    "-update",
+    "1",
+    "-y",
+];
+
+/// The picture of `width` by `height` that `tiles`, all of one size, make in rows of `columns`.
+/// `None` when they don't fill it.
+fn join_tiles(
+    tiles: &[image::RgbImage],
+    columns: usize,
+    width: u32,
+    height: u32,
+) -> Option<image::RgbImage> {
+    let (across, down) = tiles.first()?.dimensions();
+    let fill = u64::from(across) * columns as u64 >= u64::from(width)
+        && u64::from(down) * (tiles.len() / columns) as u64 >= u64::from(height)
+        && tiles.iter().all(|tile| tile.dimensions() == (across, down));
+    if !fill || width == 0 || height == 0 {
+        return None;
+    }
+    let mut whole = image::RgbImage::new(width, height);
+    for (n, tile) in tiles.iter().enumerate() {
+        let (x, y) = ((n % columns) as u32 * across, (n / columns) as u32 * down);
+        image::imageops::replace(&mut whole, tile, i64::from(x), i64::from(y));
+    }
+    Some(whole)
 }
 
 struct Job<'a> {
@@ -566,6 +627,10 @@ impl Job<'_> {
             exif::set_upright(&mut tiff);
             tiff
         });
+        if let Some(map) = info.gain_map {
+            let size = (decoded.reference.width, decoded.reference.height);
+            decoded.gain_map = self.gain_map(source, map, decoded.exif.as_deref(), size)?;
+        }
         decoded.xmp = info
             .xmp
             .filter(|xmp| !xmp::is_gain_map(xmp))
@@ -574,6 +639,104 @@ impl Job<'_> {
                 xmp
             });
         Ok(decoded)
+    }
+
+    /// The photo's gain map as the JPEG that goes after the picture, or `None` when Gracil can't
+    /// follow it: the photo then becomes its ordinary picture (ADR 0101).
+    fn gain_map(
+        &mut self,
+        source: &Path,
+        map: heif::GainMap,
+        exif: Option<&[u8]>,
+        size: (u32, u32),
+    ) -> Result<Option<Vec<u8>>, ImageError> {
+        let mut pixels = match self.gain_map_pixels(source, &map) {
+            Ok(pixels) => pixels,
+            Err(ImageError::Cancelled) => return Err(ImageError::Cancelled),
+            Err(error) => {
+                warn!(%error, "the gain map could not be read");
+                return Ok(None);
+            }
+        };
+        // It covers the whole picture, at its own size.
+        let (width, height) = (f64::from(pixels.width()), f64::from(pixels.height()));
+        let shape = width * f64::from(size.1) / (height * f64::from(size.0));
+        if !(0.98..=1.02).contains(&shape) {
+            warn!(shape, "the gain map has another shape than the picture");
+            return Ok(None);
+        }
+        let meaning = match &map.said {
+            heif::GainMapSaid::Iso(iso) => gain_map::Meaning::read(iso),
+            heif::GainMapSaid::Apple(xmp) => xmp
+                .as_deref()
+                .and_then(gain_map::apple_headroom)
+                .or_else(|| exif.and_then(exif::apple_headroom))
+                .and_then(|headroom| gain_map::from_apple(&mut pixels, headroom)),
+        };
+        let Some(meaning) = meaning else {
+            warn!("the gain map doesn't say what it means in a way Gracil knows");
+            return Ok(None);
+        };
+        // Most have one value for every color, which a gray picture tells in less room.
+        let gray = pixels.pixels().all(|p| p[0] == p[1] && p[1] == p[2]);
+        let kind = if gray { "P5" } else { "P6" };
+        let mut plain =
+            format!("{kind}\n{} {}\n255\n", pixels.width(), pixels.height()).into_bytes();
+        if gray {
+            plain.extend(pixels.pixels().map(|p| p[0]));
+        } else {
+            plain.extend_from_slice(&pixels);
+        }
+        let input = self.scratch.file("map.ppm")?;
+        fs::write(&input, plain)?;
+        let carried = Carried::of_gain_map(&meaning);
+        let made = self.jpegli(&input, FIRST_DISTANCE, &carried)?;
+        check_jpeg(&made, pixels.dimensions())?;
+        info!(size = made.len(), gray, "gain map kept");
+        Ok(Some(made))
+    }
+
+    /// The gain map's own values, upright.
+    fn gain_map_pixels(
+        &mut self,
+        source: &Path,
+        map: &heif::GainMap,
+    ) -> Result<image::RgbImage, ImageError> {
+        let unreadable = |e: image::ImageError| ImageError::Unreadable(e.to_string());
+        let mut outputs = Vec::new();
+        let mut args: Vec<OsString> = ["-v", "error", "-noautorotate", "-i"]
+            .map(OsString::from)
+            .into();
+        args.push(source.into());
+        for (n, tile) in map.tiles.iter().enumerate() {
+            let output = self.scratch.file(&format!("map{n}.png"))?;
+            args.extend(["-map".into(), format!("0:i:{tile}").into()]);
+            args.extend(PNG_ARGS.map(OsString::from));
+            args.extend(["-pix_fmt".into(), "rgb24".into(), output.clone().into()]);
+            outputs.push(output);
+        }
+        self.run_ffmpeg(args)?;
+        let mut tiles = Vec::new();
+        for output in outputs {
+            let tile = fs::read(&output)?;
+            let _ = fs::remove_file(&output);
+            tiles.push(
+                image::load_from_memory(&tile)
+                    .map_err(unreadable)?
+                    .into_rgb8(),
+            );
+        }
+        let whole = match map.grid {
+            None => tiles.pop(),
+            Some((columns, width, height)) => join_tiles(&tiles, columns, width, height),
+        }
+        .ok_or_else(|| ImageError::Unreadable("tiles that don't fill their picture".into()))?;
+        Ok(match map.turns {
+            0 => whole,
+            1 => image::imageops::rotate270(&whole),
+            2 => image::imageops::rotate180(&whole),
+            _ => image::imageops::rotate90(&whole),
+        })
     }
 
     /// One picture of `source` decoded by FFmpeg into a PNG of `pix_fmt`: the main picture, or the
@@ -592,35 +755,23 @@ impl Job<'_> {
             args.push("-map".into());
             args.push(map.into());
         }
-        for arg in [
-            "-frames:v",
-            "1",
-            "-pix_fmt",
-            pix_fmt,
-            "-c:v",
-            "png",
-            "-compression_level",
-            "0",
-            "-update",
-            "1",
-            "-y",
-        ] {
-            args.push(arg.into());
-        }
-        args.push(output.clone().into());
+        args.extend(PNG_ARGS.map(OsString::from));
+        args.extend(["-pix_fmt".into(), pix_fmt.into(), output.clone().into()]);
+        self.run_ffmpeg(args)?;
+        Ok(fs::read(&output)?)
+    }
+
+    fn run_ffmpeg(&self, args: Vec<OsString>) -> Result<(), ImageError> {
         let (outcome, log) = run_ffmpeg(&self.engine.toolchain, args, self.control, &mut |_| {});
         match outcome {
-            EncodeOutcome::Finished => {}
-            EncodeOutcome::Cancelled => return Err(ImageError::Cancelled),
+            EncodeOutcome::Finished => Ok(()),
+            EncodeOutcome::Cancelled => Err(ImageError::Cancelled),
             EncodeOutcome::Failed { error, .. } => {
                 warn!(%error, %log, "FFmpeg could not read the image");
-                return Err(ImageError::Unreadable(error));
+                Err(ImageError::Unreadable(error))
             }
-            EncodeOutcome::Stalled => {
-                return Err(ImageError::Failed("FFmpeg stopped answering".into()));
-            }
+            EncodeOutcome::Stalled => Err(ImageError::Failed("FFmpeg stopped answering".into())),
         }
-        Ok(fs::read(&output)?)
     }
 
     /// jpegli at `distance`, from `input` (a JPEG or a PPM), with `carried` inserted.

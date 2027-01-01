@@ -324,3 +324,16 @@ fn a_dithered_palette_too_big_to_keep_still_says_whether_to_go_on() {
     assert_eq!(made(&palettes), (1, 1));
     assert_eq!(fake.measured.into_inner().unwrap(), [0, 1]);
 }
+
+#[test]
+fn tiles_make_their_picture_and_lose_what_hangs_over() {
+    let tile = |value: u8| image::RgbImage::from_pixel(4, 3, image::Rgb([value; 3]));
+    let tiles = [tile(1), tile(2), tile(3), tile(4)];
+    let whole = join_tiles(&tiles, 2, 7, 5).unwrap();
+    assert_eq!(whole.dimensions(), (7, 5));
+    let at = |x, y| whole.get_pixel(x, y)[0];
+    assert_eq!([at(3, 2), at(4, 2), at(3, 3), at(6, 4)], [1, 2, 3, 4]);
+    assert!(join_tiles(&tiles, 2, 9, 5).is_none(), "they don't reach");
+    assert!(join_tiles(&tiles[..1], 1, 0, 3).is_none());
+    assert!(join_tiles(&[], 1, 4, 3).is_none());
+}
